@@ -898,12 +898,12 @@ $(function () {
     }
 
     // "ftp://user@host:2121/dir" or "host:2121" typed as the host.  ftps://
-    // means implicit TLS, and is taken as such unless TLS was already chosen.
+    // means implicit TLS, and is taken as such unless "none" was chosen.
     function normalizeFtp() {
         let host = $('#ftp-host').val();
         let m = host.match(/^(ftps?):\/\/(?:([^@\/]*)@)?([^\/:]+)(?::(\d+))?(\/.*)?$/i);
         if (m) {
-            if (m[1].toLowerCase() === 'ftps' && $('#ftp-tls').val() === 'require') $('#ftp-tls').val('implicit');
+            if (m[1].toLowerCase() === 'ftps' && $('#ftp-tls').val() !== 'none') $('#ftp-tls').val('implicit');
             if (m[2] && $('#ftp-user').val() === '') setVal('ftp-user', decodeURIComponent(m[2].split(':')[0]));
             if (m[4] && $('#ftp-port').val() === '') setVal('ftp-port', m[4]);
             if (m[5] && m[5] !== '/' && $('#ftp-path').val() === '') setVal('ftp-path', decodeURIComponent(m[5]));
@@ -930,10 +930,17 @@ $(function () {
             none: 'Without TLS, the password and every file cross the network unencrypted. Only use this on a '
                 + 'network you trust.'
         };
-        $('#ftp-tls-note').html(notes[tls]).toggleClass('warn', tls === 'none' || tls === 'try');
+        let note = notes[tls];
+        // Stock vsftpd refuses an anonymous login over TLS ("530 Anonymous
+        // sessions may not use encryption"); only try reconnects without it.
+        if (tls === 'require' && /^(anonymous|ftp)?$/i.test($('#ftp-user').val()))
+            note = 'Many servers refuse anonymous logins over TLS. If the 3DS reports the login refused, '
+                + 'choose &ldquo;Use TLS when the server offers it&rdquo;.';
+        $('#ftp-tls-note').html(note).toggleClass('warn', tls === 'none' || tls === 'try');
     }
 
     $('#ftp-tls').on('change', updateFtpNote);
+    $('#ftp-user').on('input change', updateFtpNote);
 
     // No scheme means https; the 3DS needs the trailing slash to treat the
     // URL as a folder, and adds one anyway, so it is shown here too.

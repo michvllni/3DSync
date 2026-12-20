@@ -265,3 +265,11 @@ test('overlapping folders are found as the 3DS finds them (#59 B4)', () => {
     assert.equal(IniFile.folderOverlap([f('top', '/3ds/x', false), f('sub', '/3ds/x/y', true)]), null);
     assert.equal(IniFile.folderOverlap([f('a', '/3ds/save', true), f('b', '/3ds/saves', true)]), null);
 });
+
+test('TLS=try with a named FTP user is reported, anonymous is not', () => {
+    let text = '[FTP]\nHost=h\nUser=alice\nPassword=p\nTLS=try\n\n[FTP:anon]\nHost=h\nTLS=try\n';
+    let { report } = IniFile.fromIni(text);
+    let tryProblems = report.problems.filter((p) => /TLS=try/.test(p));
+    assert.equal(tryProblems.length, 1);
+    assert.match(tryProblems[0], /^FTP /);
+});

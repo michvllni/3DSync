@@ -291,6 +291,12 @@
             if (key === 'refreshtoken') refreshToken = plain;
         });
         if (type === 'ftp' || type === 'webdav') certMode(remote, type, name, report);
+        // Written by the configurator until v0.9.2.  A named user's password
+        // can be read by anyone who strips AUTH TLS; the 3DS says so too.
+        if (type === 'ftp' && String(remote.fields['ftp-tls'] || '').toLowerCase() === 'try'
+            && !/^(anonymous|ftp)?$/i.test(remote.fields['ftp-user'] || ''))
+            report.problems.push(name + ' uses TLS=try, which someone on the network can turn into plaintext and '
+                + 'read the password. Choose \u201cRequire TLS\u201d unless the server has no TLS.');
         if (type === 'dropbox') {
             let appKey = remote.fields['dropbox-client-id'] || DEFAULT_DROPBOX_APP_KEY;
             remote.fields['dropbox-expert-mode'] = appKey !== DEFAULT_DROPBOX_APP_KEY;

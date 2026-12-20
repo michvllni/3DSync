@@ -57,9 +57,12 @@ void FtpRemote::_prepare()
         _curl.setUseSSL(CURLUSESSL_TRY);
         break;
     case FTP_TLS_REQUIRE:
+    // ftps:// already puts the control connection in TLS, but without ALL
+    // libcurl goes on in plaintext when the server refuses PROT P for the
+    // data connection: the save files would cross unprotected.
+    case FTP_TLS_IMPLICIT:
         _curl.setUseSSL(CURLUSESSL_ALL);
         break;
-    case FTP_TLS_IMPLICIT: // the ftps:// scheme already implies TLS
     case FTP_TLS_NONE:
     default:
         break;
@@ -163,7 +166,8 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
                     // Stock vsftpd: "530 Anonymous sessions may not use
                     // encryption".  TLS=try reconnects without it.
                     printf("  Some servers refuse anonymous logins\n");
-                    printf("  over TLS: TLS=try allows plaintext.\n");
+                    printf("  over TLS: TLS=try allows plaintext\n");
+                    printf("  (the files are then unprotected).\n");
                 }
             }
             else
@@ -186,9 +190,13 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
             return res;
         case CURLE_USE_SSL_FAILED:
             printf(CONSOLE_RED "  FATAL: the server does not support FTPS." CONSOLE_RESET "\n");
-            printf("  TLS is required unless 3DSync.ini says\n");
-            printf("  otherwise: TLS=none allows plaintext\n");
-            printf("  (password and files unencrypted).\n");
+            // Also exactly what someone stripping AUTH TLS causes: do not
+            // make turning TLS off the only advice.
+            printf("  If it does support TLS, something on the\n");
+            printf("  network may be blocking it: keep TLS on.\n");
+            printf("  Only for a server without TLS, on a\n");
+            printf("  network you trust: TLS=none (password\n");
+            printf("  and files unencrypted).\n");
             _fatalError = true;
             return res;
         case CURLE_COULDNT_RESOLVE_HOST:

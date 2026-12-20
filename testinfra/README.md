@@ -130,7 +130,7 @@ Host=192.168.1.10
 Port=2121
 User=3dsync
 Password=3dsync
-TLS=try                   ; require (default) | try | none; try also reaches ftp-plain
+TLS=try                   ; require (default) | try | none | implicit; try reaches ftp-plain
 Mode=passive              ; or active
 VerifyTLS=false           ; or PinnedKey= / CACert=, see "Server certificates"
 ; Port=2990 with TLS=implicit for ftps-implicit
