@@ -174,8 +174,10 @@ static const mbedtls_x509_crt *ownCaChain(TlsCheckState *st)
 
 // mbedTLS calls this for each certificate of the chain it built, from the
 // top down to the server's own (depth 0), with the problems found in it.
-// Clearing them accepts the certificate; libcurl reads the sum afterwards
-// (it sets MBEDTLS_SSL_VERIFY_OPTIONAL and checks the result itself).
+// Clearing them accepts the certificate; any left set fail the handshake
+// (libcurl sets MBEDTLS_SSL_VERIFY_REQUIRED), as curl 60.  This replaces
+// libcurl's own callback, which only clears the flags of a disabled check:
+// it is installed only while checking is on (_applyDefaults()).
 static int _verifyCertificate(void *userdata, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
     TlsCheckState *st = (TlsCheckState *)userdata;
@@ -191,13 +193,14 @@ static int _verifyCertificate(void *userdata, mbedtls_x509_crt *crt, int depth, 
     }
 
     unsigned char key[32], cert[32];
-    mbedtls_sha256_ret(crt->pk_raw.p, crt->pk_raw.len, key, 0);
-    mbedtls_sha256_ret(crt->raw.p, crt->raw.len, cert, 0);
+    mbedtls_sha256(crt->pk_raw.p, crt->pk_raw.len, key, 0);
+    mbedtls_sha256(crt->raw.p, crt->raw.len, cert, 0);
     st->presentedKey.assign((const char *)key, sizeof(key));
     // A home CA's certificate for a server reached by its address lists the
-    // address as an iPAddress, which mbedTLS 2.28 never compares: without
-    // this CACert= could not work for a NAS at 192.168.x.x.  Only with
-    // CACert=, so the public roots are checked exactly as before.
+    // address as an iPAddress, which mbedTLS 2.28 never compared (3.6 does;
+    // this stays as a fallback): without it CACert= could not work for a NAS
+    // at 192.168.x.x.  Only with CACert=, so the public roots are checked
+    // exactly as before.
     if (!pinned && !st->trust.caCerts.empty() && (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) &&
         certificateListsIp(std::string((const char *)crt->raw.p, crt->raw.len), st->host))
     {
@@ -254,6 +257,15 @@ static CURLcode _sslContext(CURL *handle, void *sslConfig, void *userdata)
     return CURLE_OK;
 }
 
+// VerifyTLS=false: see _applyDefaults().
+static CURLcode _sslNoVerify(CURL *handle, void *sslConfig, void *userdata)
+{
+    (void)handle;
+    (void)userdata;
+    mbedtls_ssl_conf_authmode((mbedtls_ssl_config *)sslConfig, MBEDTLS_SSL_VERIFY_NONE);
+    return CURLE_OK;
+}
+
 bool Curl::isCertificateError(int curlCode)
 {
     return curlCode == CURLE_PEER_FAILED_VERIFICATION || curlCode == CURLE_SSL_CACERT_BADFILE;
@@ -266,13 +278,19 @@ bool Curl::wasCancelled(int curlCode)
 
 bool Curl::tlsVersionRefused(int curlCode) const
 {
-    // MBEDTLS_ERR_SSL_BAD_HS_PROTOCOL_VERSION, as mbedtls_strerror() words it
-    // and libcurl's mbedTLS backend copies it into the error buffer.
-    // The code as well as the words: mbedTLS 3.x words and numbers it
-    // differently (MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION) — recheck on that move.
+    // MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION, as mbedtls_strerror() words it
+    // and libcurl's mbedTLS backend copies it into the error buffer: the
+    // code as well as the words.  mbedTLS 3.6 offers 1.2 and 1.3 in the
+    // supported_versions extension, and a server without either (OpenSSL
+    // with only 1.0, or only 1.2 against MinTLS=1.3) answers with an alert
+    // instead: MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE.  mbedTLS does not say
+    // which alert, but one during the handshake is never a network hiccup
+    // worth three attempts; the help names the likely cause.
     return curlCode == CURLE_SSL_CONNECT_ERROR &&
            (strstr(_errorBuffer, "-0x6E80") != NULL ||
-            strstr(_errorBuffer, "not within min/max boundaries") != NULL);
+            strstr(_errorBuffer, "not within min/max boundaries") != NULL ||
+            strstr(_errorBuffer, "-0x7780") != NULL ||
+            strstr(_errorBuffer, "fatal alert message was received") != NULL);
 }
 
 bool Curl::redirectRefused(int curlCode, std::string &to) const
@@ -420,7 +438,23 @@ Curl::Curl()
       _optionRefused(false)
 {
     _errorBuffer[0] = '\0';
-    curl_global_init(CURL_GLOBAL_ALL);
+    // libcurl seeds one random generator for all TLS connections here, from
+    // the 3DS's (sslcGenerateRandomData()).  If that fails, no handle: a
+    // generator that was never seeded must not make TLS keys.  libcurl 8.24
+    // ran its TLS setup only once even when it failed, and then let the next
+    // init through (docker/curl-3ds.patch makes the failure stick); the result
+    // is kept here as well, so it does not depend on that alone.
+    static int globalInit = -1; // -1 not yet, then the CURLcode
+    if (globalInit < 0)
+        globalInit = curl_global_init(CURL_GLOBAL_ALL);
+    if (globalInit != CURLE_OK)
+    {
+        _curl = NULL;
+        printf(CONSOLE_RED "  Network setup failed: the 3DS's" CONSOLE_RESET "\n");
+        printf(CONSOLE_RED "  secure random source is unavailable." CONSOLE_RESET "\n");
+        printf("  Restart the console and try again.\n");
+        return;
+    }
     _curl = curl_easy_init();
     if (!_curl)
     {
@@ -446,16 +480,12 @@ void Curl::_applyDefaults()
     // at most; no server 3DSync talks to needs more.
     curl_easy_setopt(_curl, CURLOPT_MAXREDIRS, 5L);
     _applyRedirectProtocols();
-    // TLS 1.2 at least, unless MinTLS= on a WebDAV or FTP remote allows an
-    // older one for a server that offers nothing newer.  mbedTLS 2.28 is
-    // built with 1.0 and 1.1, and libcurl would take them.
-    // Mapped exactly: any value but 10 or 11, a TlsTrust built some other
-    // way included, means 1.2, never the weakest.
-    long sslVersion = _tls->trust.minTls == 10   ? CURL_SSLVERSION_TLSv1_0
-                      : _tls->trust.minTls == 11 ? CURL_SSLVERSION_TLSv1_1
-                                                 : CURL_SSLVERSION_TLSv1_2;
-    // A libcurl that refuses the option would fall back to its own minimum,
-    // TLS 1.0 with mbedTLS 2.x: perform() then refuses to send anything.
+    // TLS 1.2 at least, or 1.3 where MinTLS=1.3 asks for it (WebDAV, FTP).
+    // mbedTLS 3.6 has nothing older.  Mapped exactly: any value but 13, a
+    // TlsTrust built some other way included, means 1.2.
+    long sslVersion = _tls->trust.minTls == 13 ? CURL_SSLVERSION_TLSv1_3 : CURL_SSLVERSION_TLSv1_2;
+    // A libcurl that refuses the option would fall back to its own minimum:
+    // perform() then refuses to send anything.
     _optionRefused = curl_easy_setopt(_curl, CURLOPT_SSLVERSION, sslVersion) != CURLE_OK;
     if (_optionRefused)
         debugf("TLS: CURLOPT_SSLVERSION refused; no request will be sent\n");
@@ -490,7 +520,13 @@ void Curl::_applyDefaults()
     {
         curl_easy_setopt(_curl, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(_curl, CURLOPT_SSL_VERIFYHOST, 0L);
-        curl_easy_setopt(_curl, CURLOPT_SSL_CTX_FUNCTION, (void *)NULL);
+        // libcurl 8.24 verifies with MBEDTLS_SSL_VERIFY_REQUIRED even then and
+        // clears only the flags its callback knows; mbedTLS's own key-usage
+        // checks would still refuse a NAS's self-made certificate.
+        // VerifyTLS=false means no check: as with libcurl 8.4.
+        if (curl_easy_setopt(_curl, CURLOPT_SSL_CTX_FUNCTION, _sslNoVerify) != CURLE_OK)
+            curl_easy_setopt(_curl, CURLOPT_SSL_CTX_FUNCTION, (void *)NULL);
+        curl_easy_setopt(_curl, CURLOPT_SSL_CTX_DATA, (void *)NULL);
     }
     curl_easy_setopt(_curl, CURLOPT_PIPEWAIT, 1L);
     curl_easy_setopt(_curl, CURLOPT_WRITEFUNCTION, _write_callback);
@@ -609,6 +645,13 @@ int Curl::perform()
         return CURLE_NOT_BUILT_IN; // see _applyDefaults(): not below TLS 1.2
     CURLcode rescode = curl_easy_perform(_curl);
     long status = getStatusCode();
+    // mbedTLS checks the certificate's key usage, extended key usage and (TLS
+    // 1.2) curve after the verify callback; a failure there ends the
+    // handshake as MBEDTLS_ERR_SSL_BAD_CERTIFICATE, which libcurl reports as
+    // a connect error (35).  It is a certificate problem: never retried, and
+    // explained as one (isCertificateError()).
+    if (rescode == CURLE_SSL_CONNECT_ERROR && strstr(_errorBuffer, "-0x7A00") != NULL)
+        rescode = CURLE_PEER_FAILED_VERIFICATION;
 
     // No printf here: the caller decides what a failure means.  A refused
     // FTP CWD is "nothing there yet" while listing, and announcing it as a
@@ -939,18 +982,16 @@ int Curl::_trace_callback(CURL *handle, curl_infotype type, char *data,
 
 void Curl::printTlsVersionHelp(const std::string &remoteName) const
 {
-    int min = _tls->trust.minTls == 10 ? 10 : _tls->trust.minTls == 11 ? 11 : 12;
-    if (min == 10)
+    printf(CONSOLE_RED "  FATAL: %s refused the TLS handshake," CONSOLE_RESET "\n",
+           remoteName.c_str());
+    printf(CONSOLE_RED "  or something on the network interferes." CONSOLE_RESET "\n");
+    if (_tls->trust.minTls == 13)
     {
-        printf(CONSOLE_RED "  FATAL: %s offers no TLS version" CONSOLE_RESET "\n", remoteName.c_str());
-        printf(CONSOLE_RED "  3DSync can use." CONSOLE_RESET "\n");
+        printf("  It may not offer TLS 1.3: remove\n");
+        printf("  MinTLS=1.3 from its section to allow 1.2.\n");
         return;
     }
-    printf(CONSOLE_RED "  FATAL: %s offers no TLS 1.%d," CONSOLE_RESET "\n", remoteName.c_str(),
-           min - 10);
-    printf(CONSOLE_RED "  or something on the network interferes." CONSOLE_RESET "\n");
-    printf("  An old server that cannot be updated\n");
-    printf("  can be allowed with MinTLS=1.%d%s\n", min - 11,
-           min == 12 ? " (or 1.0)" : "");
-    printf("  in its section (no longer considered safe).\n");
+    printf("  It probably offers only TLS 1.0 or 1.1,\n");
+    printf("  which 3DSync cannot use (no longer safe):\n");
+    printf("  the server needs an update.\n");
 }

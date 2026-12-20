@@ -34,12 +34,10 @@
 //                     parse leaves the remote out; either one overrides
 //                     VerifyTLS=false, and PinnedKey= alone decides when
 //                     both are given.
-//   MinTLS=1.2|1.1|1.0
-//                     WebDAV and FTP only: the oldest TLS version accepted.
-//                     Default 1.2; older ones only for a server that offers
-//                     nothing newer.  Anything else is an issue and keeps 1.2,
-//                     never a weaker version.  Dropbox and Google Drive
-//                     always require 1.2.
+//   MinTLS=1.2|1.3    WebDAV and FTP only: the oldest TLS version accepted.
+//                     Default 1.2.  1.1 and 1.0 (0.9.2) are no longer
+//                     possible and an issue; so is anything else, keeping
+//                     1.2.  Dropbox and Google Drive always require 1.2.
 //   Only=saves, gba   the [Paths]-style names this remote takes part in.
 //                     Missing or empty: every one.  Commas and whitespace
 //                     separate, as in [Filter] Extensions=.

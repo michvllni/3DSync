@@ -196,7 +196,7 @@ Mode=passive              ; passive | active
 PinnedKey=                ; optional, see "Server certificates"
 CACert=                   ; optional, see "Server certificates"
 VerifyTLS=                ; optional, false: don't check the certificate
-MinTLS=                   ; optional, 1.1 or 1.0 for a server without TLS 1.2
+MinTLS=                   ; optional, 1.3 to require TLS 1.3
 ```
 
 `TLS=require` (the default, also when the line is missing) encrypts the
@@ -236,7 +236,7 @@ Password=<app password>
 PinnedKey=                ; optional, see "Server certificates"
 CACert=                   ; optional, see "Server certificates"
 VerifyTLS=                ; optional, false: don't check the certificate
-MinTLS=                   ; optional, 1.1 or 1.0 for a server without TLS 1.2
+MinTLS=                   ; optional, 1.3 to require TLS 1.3
 ```
 
 Works with Nextcloud/ownCloud and any NAS with WebDAV enabled. Use an app
@@ -283,12 +283,13 @@ check stops that remote with an explanation instead of connecting anyway.
   the remote is left out until it is fixed; it never falls back to not
   checking. With both, `PinnedKey=` alone decides. Either one overrides
   `VerifyTLS=false`.
-- **TLS 1.2 or newer** is required of every server. A WebDAV or FTP server that
-  offers nothing newer than TLS 1.0 or 1.1 (an old NAS) can be allowed with
-  `MinTLS=1.1` or `MinTLS=1.0` in its section; these old versions are no longer
-  considered safe, so update the server if you can. Any other value is
-  reported at startup and TLS 1.2 stays required. TLS 1.3 is not available
-  yet: the TLS library 3DSync is built with does not support it.
+- **TLS 1.2 or 1.3** is required of every server; TLS 1.3 is used where the
+  server offers it. A WebDAV or FTP remote can require TLS 1.3 with
+  `MinTLS=1.3` in its section. TLS 1.0 and 1.1 are no longer possible (0.9.2
+  allowed them with `MinTLS=1.1`/`1.0`): a server that offers nothing newer
+  needs an update. Any other value is reported at startup, and TLS 1.2 stays
+  the minimum. Certificates signed with SHA-1 or with RSA keys under 2048 bits
+  are no longer accepted from a CA (a `PinnedKey=` still works for them).
 - **A redirect never leaves HTTPS.** A server reached over `https://` may only
   redirect to another `https://` address.
 
