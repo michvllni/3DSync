@@ -103,6 +103,12 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
             _fatalError = true;
             return curlRes;
         }
+        if (curlRes == CURLE_TOO_MANY_REDIRECTS)
+        {
+            Curl::printTooManyRedirects(displayName());
+            _fatalError = true;
+            return curlRes;
+        }
         if (Curl::isCertificateError(curlRes))
         {
             _curl.printCertificateHelp(displayName().c_str(), curlRes, true);
@@ -111,7 +117,7 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
         }
         if (_curl.tlsVersionRefused(curlRes))
         {
-            printTlsVersionHelp(displayName());
+            _curl.printTlsVersionHelp(displayName());
             _fatalError = true;
             return curlRes;
         }

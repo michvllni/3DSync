@@ -177,6 +177,12 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
             _fatalError = true;
             return curlRes;
         }
+        if (curlRes == CURLE_TOO_MANY_REDIRECTS)
+        {
+            Curl::printTooManyRedirects(displayName());
+            _fatalError = true;
+            return curlRes;
+        }
         if (Curl::isCertificateError(curlRes))
         {
             _curl.printCertificateHelp(displayName().c_str(), curlRes, false);

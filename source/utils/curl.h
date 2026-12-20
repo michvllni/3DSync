@@ -46,12 +46,17 @@ public:
     // new as MinTLS= (default 1.2) allows: mbedTLS's "not within min/max
     // boundaries".  Retrying cannot help; MinTLS= can.
     bool tlsVersionRefused(int curlCode) const;
+    // Says so on the console for remoteName, with the MinTLS= that would
+    // allow the next older version.  WebDAV and FTP only.
+    void printTlsVersionHelp(const std::string &remoteName) const;
     // The last request was redirected somewhere _applyRedirectProtocols()
     // does not allow (an https request to http, ftp, ...), and so not sent
     // on.  True with the target in to, credentials left out.
     bool redirectRefused(int curlCode, std::string &to) const;
     // Says so on the console, for remoteName.  Retrying cannot help.
     static void printRedirectRefused(const std::string &remoteName, const std::string &to);
+    // More than CURLOPT_MAXREDIRS hops (curl 47): a loop, not worth retrying.
+    static void printTooManyRedirects(const std::string &remoteName);
     void setHeaders(curl_slist *headers);
     // Stream the request body from a FILE*.  When size >= 0 the body length is
     // announced with Content-Length; without it libcurl falls back to chunked
@@ -148,6 +153,8 @@ private:
     TlsCheckState *_tls;
     // libcurl's own words for the last failure (CURLOPT_ERRORBUFFER).
     char _errorBuffer[CURL_ERROR_SIZE];
+    // CURLOPT_SSLVERSION was refused: perform() sends nothing.
+    bool _optionRefused;
     void _applyRedirectProtocols();
     void _applyDefaults();
     static size_t _read_callback(void *ptr, size_t size, size_t nmemb, void *userdata);
@@ -164,9 +171,5 @@ private:
                                size_t size, void *userdata);
 };
 
-// Says on the console that remoteName's server offers only a TLS version
-// older than 1.2, and how MinTLS= allows it.  WebDAV and FTP only: Dropbox
-// and Google Drive never do.
-void printTlsVersionHelp(const std::string &remoteName);
 
 #endif

@@ -268,8 +268,11 @@ bool Curl::tlsVersionRefused(int curlCode) const
 {
     // MBEDTLS_ERR_SSL_BAD_HS_PROTOCOL_VERSION, as mbedtls_strerror() words it
     // and libcurl's mbedTLS backend copies it into the error buffer.
+    // The code as well as the words: mbedTLS 3.x words and numbers it
+    // differently (MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION) — recheck on that move.
     return curlCode == CURLE_SSL_CONNECT_ERROR &&
-           strstr(_errorBuffer, "not within min/max boundaries") != NULL;
+           (strstr(_errorBuffer, "-0x6E80") != NULL ||
+            strstr(_errorBuffer, "not within min/max boundaries") != NULL);
 }
 
 bool Curl::redirectRefused(int curlCode, std::string &to) const
@@ -279,8 +282,35 @@ bool Curl::redirectRefused(int curlCode, std::string &to) const
     if (curlCode != CURLE_UNSUPPORTED_PROTOCOL)
         return false;
     long status = getStatusCode();
-    std::string location = getResponseHeader("Location");
-    if (status < 300 || status >= 400 || location.empty())
+    if (status < 300 || status >= 400)
+        return false;
+    // _rawHeaders holds every hop's headers: the refused target is the
+    // Location of the last block, matched at the start of a line (not
+    // Content-Location).
+    size_t block = 0;
+    for (size_t pos = 0; (pos = _rawHeaders.find("HTTP/", pos)) != std::string::npos; pos += 5)
+        if (pos == 0 || _rawHeaders[pos - 1] == '\n')
+            block = pos;
+    std::string location;
+    size_t line = block;
+    while (line < _rawHeaders.size())
+    {
+        size_t end = _rawHeaders.find('\n', line);
+        if (end == std::string::npos)
+            end = _rawHeaders.size();
+        if (end - line > 9 && strncasecmp(_rawHeaders.c_str() + line, "location:", 9) == 0)
+        {
+            location = _rawHeaders.substr(line + 9, end - line - 9);
+            while (!location.empty() && (location[0] == ' ' || location[0] == '\t'))
+                location.erase(0, 1);
+            while (!location.empty() && (location[location.size() - 1] == '\r' ||
+                                         location[location.size() - 1] == ' '))
+                location.erase(location.size() - 1);
+            break;
+        }
+        line = end + 1;
+    }
+    if (location.empty())
         return false;
     to = urlWithoutCredentials(location);
     return true;
@@ -292,7 +322,14 @@ void Curl::printRedirectRefused(const std::string &remoteName, const std::string
     printf(CONSOLE_RED "  address that is not https:" CONSOLE_RESET "\n");
     printf("    %s\n", printableName(to).c_str());
     printf("  Not followed: it would not be encrypted.\n");
-    printf("  Use the https address in Url=.\n");
+    printf("  Use the server's https address.\n");
+}
+
+void Curl::printTooManyRedirects(const std::string &remoteName)
+{
+    printf(CONSOLE_RED "  FATAL: %s redirects more than" CONSOLE_RESET "\n", remoteName.c_str());
+    printf(CONSOLE_RED "  5 times, most likely in a loop." CONSOLE_RESET "\n");
+    printf("  Check the address in 3DSync.ini.\n");
 }
 
 bool Curl::isConnectionError(int curlCode)
@@ -378,7 +415,9 @@ void Curl::printCertificateHelp(const char *remoteName, int curlCode, bool canOp
 // How long a transfer may go without receiving a byte; see _applyDefaults().
 static const long STALL_SECONDS = 60;
 
-Curl::Curl() : _downloadFile(nullptr), _downloaded(0), _bodyFromFile(false), _tls(new TlsCheckState())
+Curl::Curl()
+    : _downloadFile(nullptr), _downloaded(0), _bodyFromFile(false), _tls(new TlsCheckState()),
+      _optionRefused(false)
 {
     _errorBuffer[0] = '\0';
     curl_global_init(CURL_GLOBAL_ALL);
@@ -410,10 +449,16 @@ void Curl::_applyDefaults()
     // TLS 1.2 at least, unless MinTLS= on a WebDAV or FTP remote allows an
     // older one for a server that offers nothing newer.  mbedTLS 2.28 is
     // built with 1.0 and 1.1, and libcurl would take them.
-    long sslVersion = _tls->trust.minTls <= 10   ? CURL_SSLVERSION_TLSv1_0
+    // Mapped exactly: any value but 10 or 11, a TlsTrust built some other
+    // way included, means 1.2, never the weakest.
+    long sslVersion = _tls->trust.minTls == 10   ? CURL_SSLVERSION_TLSv1_0
                       : _tls->trust.minTls == 11 ? CURL_SSLVERSION_TLSv1_1
                                                  : CURL_SSLVERSION_TLSv1_2;
-    curl_easy_setopt(_curl, CURLOPT_SSLVERSION, sslVersion);
+    // A libcurl that refuses the option would fall back to its own minimum,
+    // TLS 1.0 with mbedTLS 2.x: perform() then refuses to send anything.
+    _optionRefused = curl_easy_setopt(_curl, CURLOPT_SSLVERSION, sslVersion) != CURLE_OK;
+    if (_optionRefused)
+        debugf("TLS: CURLOPT_SSLVERSION refused; no request will be sent\n");
     curl_easy_setopt(_curl, CURLOPT_ERRORBUFFER, _errorBuffer);
     // Not for a progress display: the callback is how START stops a file
     // transfer part way instead of after the whole file.
@@ -489,7 +534,14 @@ void Curl::setTrust(const TlsTrust &trust)
 void Curl::_applyRedirectProtocols()
 {
     bool https = strncasecmp(_lastUrl.c_str(), "https://", 8) == 0;
-    curl_easy_setopt(_curl, CURLOPT_REDIR_PROTOCOLS_STR, https ? "https" : "http,https");
+    if (curl_easy_setopt(_curl, CURLOPT_REDIR_PROTOCOLS_STR, https ? "https" : "http,https") !=
+        CURLE_OK)
+    {
+        // Then no redirect is followed at all, rather than libcurl's default
+        // of http, https, ftp and ftps from anywhere.
+        debugf("CURLOPT_REDIR_PROTOCOLS_STR refused; redirects are not followed\n");
+        curl_easy_setopt(_curl, CURLOPT_FOLLOWLOCATION, 0L);
+    }
 }
 
 void Curl::setURL(std::string URL)
@@ -553,6 +605,8 @@ int Curl::perform()
     }
 
     _errorBuffer[0] = '\0';
+    if (_optionRefused)
+        return CURLE_NOT_BUILT_IN; // see _applyDefaults(): not below TLS 1.2
     CURLcode rescode = curl_easy_perform(_curl);
     long status = getStatusCode();
 
@@ -883,10 +937,20 @@ int Curl::_trace_callback(CURL *handle, curl_infotype type, char *data,
     return 0;
 }
 
-void printTlsVersionHelp(const std::string &remoteName)
+void Curl::printTlsVersionHelp(const std::string &remoteName) const
 {
-    printf(CONSOLE_RED "  FATAL: %s offers no TLS 1.2." CONSOLE_RESET "\n", remoteName.c_str());
-    printf("  If it cannot be updated, MinTLS=1.0\n");
-    printf("  in its section allows an older version\n");
-    printf("  (no longer considered safe).\n");
+    int min = _tls->trust.minTls == 10 ? 10 : _tls->trust.minTls == 11 ? 11 : 12;
+    if (min == 10)
+    {
+        printf(CONSOLE_RED "  FATAL: %s offers no TLS version" CONSOLE_RESET "\n", remoteName.c_str());
+        printf(CONSOLE_RED "  3DSync can use." CONSOLE_RESET "\n");
+        return;
+    }
+    printf(CONSOLE_RED "  FATAL: %s offers no TLS 1.%d," CONSOLE_RESET "\n", remoteName.c_str(),
+           min - 10);
+    printf(CONSOLE_RED "  or something on the network interferes." CONSOLE_RESET "\n");
+    printf("  An old server that cannot be updated\n");
+    printf("  can be allowed with MinTLS=1.%d%s\n", min - 11,
+           min == 12 ? " (or 1.0)" : "");
+    printf("  in its section (no longer considered safe).\n");
 }

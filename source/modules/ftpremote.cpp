@@ -117,7 +117,7 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
         // server's TLS version refused would fail the same way every time.
         if (_curl.tlsVersionRefused(res))
         {
-            printTlsVersionHelp(displayName());
+            _curl.printTlsVersionHelp(displayName());
             _fatalError = true;
             return res;
         }
