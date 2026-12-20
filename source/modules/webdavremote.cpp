@@ -123,6 +123,9 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
             _fatalError = true;
             return curlRes;
         }
+        // Past the in-memory cap: it would stop there again (curl.cpp says so).
+        if (_curl.responseTooLarge())
+            return curlRes;
         if (curlRes != 0)
         {
             printf("  Network error (attempt %d/3):\n", attempt + 1);
@@ -232,8 +235,10 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
     {
         // Apache and Nextcloud refuse infinite depth; remember and let the
         // caller walk the tree one level at a time instead.
+        // So is a whole tree too large to hold (Curl::responseTooLarge()).
         if (strcmp(depth, "infinity") == 0 &&
-            webdavStatusExpected(status, WEBDAV_EXPECT_DEPTH_REFUSAL))
+            (webdavStatusExpected(status, WEBDAV_EXPECT_DEPTH_REFUSAL) ||
+             _curl.responseTooLarge()))
         {
             debugf("PROPFIND Depth: %s on \"%s\" refused with HTTP %ld\n", depth,
                    printableName(requestPath).c_str(), status);
@@ -247,7 +252,8 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
 
     if (rawBody)
         *rawBody = body;
-    int matched = parseDavResponses(body, rootHref, out);
+    std::string firstHref;
+    int matched = parseDavResponses(body, rootHref, out, &firstHref);
     // A 207 always describes the folder it was sent to, so not even that
     // under rootHref means the hrefs are spelled some other way.  Taken as an
     // empty folder it would upload everything again on every run.
@@ -255,7 +261,9 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
     {
         printf("%s: the server's listing of \"%s\" names\n", displayName().c_str(),
                printableName(requestPath).c_str());
-        printf("  no path under %s.\n", printableName(rootHref).c_str());
+        printf("  no path under %s;\n", printableName(rootHref).c_str());
+        printf("  it names %s.  Check the path in Url=.\n",
+               firstHref.empty() ? "nothing" : printableName(firstHref).c_str());
         debugf("PROPFIND on \"%s\" matched nothing below \"%s\" in %d bytes\n",
                printableName(requestPath).c_str(), printableName(rootHref).c_str(),
                (int)body.size());

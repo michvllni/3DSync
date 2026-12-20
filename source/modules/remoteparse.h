@@ -55,8 +55,9 @@ struct DavEntry
 // XML-unescaped, then percent-decoded.  Returns how many <response>s lay
 // under rootHref, the root's own included: 0 for a listing whose hrefs
 // matched nothing.
+// firstHref, if given, gets the first href seen, decoded, for a message.
 int parseDavResponses(const std::string &xml, const std::string &rootHref,
-                      std::vector<DavEntry> &out);
+                      std::vector<DavEntry> &out, std::string *firstHref = NULL);
 
 // The change tag of the resource a Depth: 0 PROPFIND was sent to — the first
 // <response>, which parseDavResponses() skips as "the root itself".  Computed

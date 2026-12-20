@@ -111,7 +111,8 @@ std::string xmlUnescape(const std::string &text)
                 code = code * (hex ? 16 : 10) + (unsigned long)(digit < 0 ? 0 : digit);
                 ok = ok && code <= 0x10FFFF;
             }
-            ok = ok && code != 0;
+            // NUL and UTF-16 surrogates are not characters XML allows.
+            ok = ok && code != 0 && !(code >= 0xD800 && code <= 0xDFFF);
         }
         else
             ok = false;

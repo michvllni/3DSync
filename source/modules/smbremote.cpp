@@ -471,8 +471,20 @@ bool SmbRemote::_upload(const std::string &root, const std::string &relPath,
     // failure to move it aside is expected on a first upload (there is
     // none); the rename below reports any other.  The .3dsbak name is a
     // transfer leftover every listing skips.
-    std::string backup = remotePath + ".3dsbak";
-    smb2_unlink(_smb2, backup.c_str()); // a leftover from an interrupted run
+    std::string backup = remotePath + BACKUP_SUFFIX;
+    // A leftover from an interrupted run.  One that cannot go would make the
+    // move aside, and then the rename into place, fail on every run.
+    if (smb2_unlink(_smb2, backup.c_str()) != 0)
+    {
+        struct smb2_stat_64 leftover = {};
+        if (smb2_stat(_smb2, backup.c_str(), &leftover) == 0)
+        {
+            printf("SMB: cannot remove the old backup\n  %s\n  (%s); remove it on the "
+                   "server.\n", backup.c_str(), _error());
+            smb2_unlink(_smb2, tmpRemote.c_str());
+            return false;
+        }
+    }
     bool movedAside = smb2_rename(_smb2, remotePath.c_str(), backup.c_str()) == 0;
     if (!movedAside)
         debugf("no %s to replace: %s\n", remotePath.c_str(), _error());
@@ -481,8 +493,8 @@ bool SmbRemote::_upload(const std::string &root, const std::string &relPath,
         printf("SMB: cannot rename %s into place: %s\n", tmpRemote.c_str(),
                _error());
         if (movedAside && smb2_rename(_smb2, backup.c_str(), remotePath.c_str()) != 0)
-            printf("SMB: the previous %s is kept as\n  %s\n", remotePath.c_str(),
-                   backup.c_str());
+            printf("SMB: could not put the previous %s back;\n  it is at %s until "
+                   "the next upload.\n", remotePath.c_str(), backup.c_str());
         if (smb2_unlink(_smb2, tmpRemote.c_str()) != 0)
             debugf("and %s is left behind: %s\n", tmpRemote.c_str(),
                    _error());

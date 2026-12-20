@@ -455,6 +455,9 @@ int GoogleDrive::_performWithRetry()
             _fatalError = true;
             return curlRes;
         }
+        // Past the in-memory cap: it would stop there again (curl.cpp says so).
+        if (_curl.responseTooLarge())
+            return curlRes;
         // Network-level failure (timeout, DNS, TLS, …)
         if (curlRes != 0)
         {

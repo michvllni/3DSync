@@ -78,4 +78,5 @@ TEST(xml, leaves_what_is_not_a_reference)
     CHECK_STR_EQ(xmlUnescape("&nbsp;&#;&#x;&#0;&#xZZ;"), "&nbsp;&#;&#x;&#0;&#xZZ;");
     CHECK_STR_EQ(xmlUnescape("&amp"), "&amp");
     CHECK_STR_EQ(xmlUnescape("&#99999999;"), "&#99999999;");
+    CHECK_STR_EQ(xmlUnescape("&#xD800;&#xDFFF;"), "&#xD800;&#xDFFF;");
 }

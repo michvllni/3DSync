@@ -431,7 +431,7 @@ void Curl::printCertificateHelp(const char *remoteName, int curlCode, bool canOp
 }
 
 // The most a response kept in memory may hold; see _write_callback().
-static const size_t MAX_RESPONSE_BYTES = 8u << 20;
+static const size_t MAX_RESPONSE_BYTES = 4u << 20;
 
 // How long a transfer may go without receiving a byte; see _applyDefaults().
 static const long STALL_SECONDS = 60;
@@ -633,6 +633,7 @@ int Curl::perform()
 {
     _responseData.clear();
     _rawHeaders.clear();
+    _responseTooLarge = false;
     // A retry must not append to what the previous attempt left in the file;
     // FTP's retry loop never rewound it, and appended.
     rewindDownloadFile();
@@ -906,13 +907,17 @@ size_t Curl::_write_callback(void *data, size_t size, size_t nmemb, void *userda
                    strerror(errno));
         return written;
     }
-    // What is kept in memory is a listing, a token or an error body: none
-    // comes near this, and a hostile or broken server streaming without end
-    // would otherwise take the 3DS's memory with it.  Returning 0 ends the
-    // transfer with CURLE_WRITE_ERROR.
+    // What is kept in memory is a listing page, a token or an error body:
+    // a Drive or Dropbox page is ~1 MB at most, and a WebDAV Depth: infinity
+    // listing past this falls back to Depth 1 (see _propfind()).  Parsing
+    // copies the body a few times, so this is kept well below the heap; and
+    // a hostile or broken server streaming without end would otherwise take
+    // the 3DS's memory with it.  Returning 0 ends the transfer with
+    // CURLE_WRITE_ERROR, and responseTooLarge() keeps it from being retried.
     if (self->_responseData.size() + totalSize > MAX_RESPONSE_BYTES)
     {
-        printf(CONSOLE_RED "  Server response over %d MB: stopped." CONSOLE_RESET "\n",
+        self->_responseTooLarge = true;
+        printf("  Server response over %d MB: not read.\n",
                (int)(MAX_RESPONSE_BYTES >> 20));
         return 0;
     }

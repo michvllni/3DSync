@@ -200,8 +200,10 @@ TEST(webdav_parse, a_listing_under_another_root_matches_nothing)
     // #61 S12: a Url= with %20 compared against decoded hrefs matched nothing,
     // which looked like an empty folder; the provider now fails on 0.
     std::vector<DavEntry> out;
-    CHECK_EQ(parseDavResponses(DAV_BODY, "/dav/My%20Saves/", out), 0);
+    std::string first;
+    CHECK_EQ(parseDavResponses(DAV_BODY, "/dav/My%20Saves/", out, &first), 0);
     CHECK(out.empty());
+    CHECK_STR_EQ(first, "/dav/3DS/"); // for the message
 }
 
 TEST(webdav_parse, reads_the_size_where_given)

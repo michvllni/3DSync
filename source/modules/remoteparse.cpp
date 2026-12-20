@@ -43,7 +43,7 @@ std::string davSelfTag(const std::string &xml)
 }
 
 int parseDavResponses(const std::string &xml, const std::string &rootHref,
-                      std::vector<DavEntry> &out)
+                      std::vector<DavEntry> &out, std::string *firstHref)
 {
     std::string clean = stripXmlNamespaces(xml);
     size_t pos = 0;
@@ -73,6 +73,8 @@ int parseDavResponses(const std::string &xml, const std::string &rootHref,
         }
 
         // The root's own href may lack the trailing slash.
+        if (firstHref && firstHref->empty())
+            *firstHref = href;
         if (href.compare(0, rootHref.size(), rootHref) != 0 &&
             href + "/" != rootHref)
             continue; // outside the listing root
