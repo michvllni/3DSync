@@ -322,6 +322,15 @@ TEST(remoteconfig, ftp_tls_try_with_a_named_user_is_pointed_out)
     CHECK(!r.issues[0].leftOut);
 }
 
+TEST(remoteconfig, ftp_tls_try_with_ftp_and_a_password_is_pointed_out)
+{
+    // "ftp" with a password may be a real account, whose password stripping
+    // AUTH TLS would reveal just the same.
+    Values v = {{"ftp=host", "h"}, {"ftp=user", "ftp"}, {"ftp=password", "s3cret"}, {"ftp=tls", "try"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    CHECK_EQ(r.issues.size(), (size_t)1);
+}
+
 TEST(remoteconfig, ftp_tls_is_checked_and_a_typo_requires_tls)
 {
     Values v = {{"ftp=host", "h"}, {"ftp:b=host", "h"}, {"ftp:b=tls", "Explicit"},

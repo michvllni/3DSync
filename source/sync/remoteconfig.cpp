@@ -339,10 +339,13 @@ RemoteConfigs parseRemotes(const std::map<std::string, std::string> &values,
             {
                 remote.ftpTls = "try";
                 // The configurator wrote TLS=try until v0.9.2, so most files
-                // still say so: tell a named user what it risks.  Anonymous
-                // logins have no password to lose and often need it.
+                // still say so: tell anyone with a password what it risks.
+                // A truly anonymous login (no Password=) has none to lose and
+                // often needs try; "ftp" with a password may be a real
+                // account (ftpShouldRetryWithoutTls()).
                 std::string user = valueOf(values, section, "user");
-                if (!user.empty() && !isAnonymousFtpUser(user))
+                bool hasPassword = !valueOf(values, section, "password").empty();
+                if ((!user.empty() && !isAnonymousFtpUser(user)) || hasPassword)
                     result.issues.push_back(issue(section, "TLS=try can leak the password",
                                                   {"TLS=try in [" + section + "] falls back",
                                                    "  to plaintext, and someone on the",

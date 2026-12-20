@@ -210,8 +210,8 @@ does not know is reported at startup and treated as `require`. (Before v0.9.2
 a missing `TLS=` meant `try`, and the configurator wrote `TLS=try`; such a file
 keeps it until you change the line.)
 
-An **anonymous** login (no `User=` line, or `User=anonymous` / `User=ftp`)
-with `TLS=try` also falls back to plaintext when the server accepts TLS but
+An **anonymous** login (no `User=` line, or `User=anonymous` / `User=ftp`, and
+no `Password=`) with `TLS=try` also falls back to plaintext when the server accepts TLS but
 then refuses the login over it — what a stock vsftpd does
 (`530 Anonymous sessions may not use encryption`). 3DSync reconnects once
 without TLS and stays that way for the rest of the run; a [debug

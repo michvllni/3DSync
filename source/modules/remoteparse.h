@@ -148,11 +148,15 @@ bool isAnonymousFtpUser(const std::string &user);
 // server refuses AUTH itself.  Stock vsftpd (allow_anon_ssl=NO) accepts AUTH
 // and then refuses an anonymous login inside the TLS session with 530, which
 // reaches the provider as "login denied".  Whether to reconnect once without
-// TLS: only for TLS=try, only for an anonymous login, only on a denied login.
-// A named user never falls back — that would resend a real password in
-// plaintext right after the server turned it down over TLS.  Pass the mode
-// currently in effect, so once TLS has been dropped this says no again.
-bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user, bool loginDenied);
+// TLS: only for TLS=try, only for an anonymous login with no password, only
+// on a denied login.  A named user never falls back — that would resend a
+// real password in plaintext right after the server turned it down over TLS.
+// Nor does "ftp" or "anonymous" with a Password=: some servers have a real
+// account by that name, and an anonymous login needs none (libcurl then
+// sends an empty PASS, which anonymous servers accept).  Pass the mode currently in effect, so once TLS has been dropped
+// this says no again.
+bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user,
+                              const std::string &password, bool loginDenied);
 
 // An SMB session goes quiet while the 3DS waits on the user (a conflict prompt),
 // works on another remote, or sleeps with the lid shut, and a server or the

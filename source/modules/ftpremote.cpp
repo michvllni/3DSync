@@ -133,7 +133,7 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
         // Wrong credentials or no access to the tree — nothing else will work,
         // with one exception: see ftpShouldRetryWithoutTls().
         case CURLE_LOGIN_DENIED:
-            if (ftpShouldRetryWithoutTls(_effectiveTls(), _user, true))
+            if (ftpShouldRetryWithoutTls(_effectiveTls(), _user, _password, true))
             {
                 // Stock vsftpd: AUTH TLS accepted, the anonymous login then
                 // refused inside it.  Reconnect once without TLS — the handle
@@ -168,6 +168,14 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
                     printf("  Some servers refuse anonymous logins\n");
                     printf("  over TLS: TLS=try allows plaintext\n");
                     printf("  (the files are then unprotected).\n");
+                }
+                else if (_tls == FTP_TLS_TRY && !_password.empty())
+                {
+                    // Not retried in plaintext: with a password this may be
+                    // a real account named "ftp" (ftpShouldRetryWithoutTls()).
+                    printf("  If it refuses anonymous logins over\n");
+                    printf("  TLS: only with Password empty does\n");
+                    printf("  TLS=try retry without it.\n");
                 }
             }
             else
