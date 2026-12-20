@@ -138,7 +138,7 @@ static void fillLog(LogBuffer &log, bool debug, int extra)
         CONSOLE_YELLOW "  Dropbox support is EXPERIMENTAL." CONSOLE_RESET "\n"
         "  It has seen far less testing than Drive, so\n  please keep a backup of your saves.\n"
         "  Bugs and feedback are very welcome at\n"
-        CONSOLE_CYAN "  github.com/vllni/3DSync/issues" CONSOLE_RESET "\n\n"
+        CONSOLE_CYAN "  github.com/michvllni/3DSync/issues" CONSOLE_RESET "\n\n"
         "\nSyncing [/3ds/Checkpoint/saves]\n"
         "Listing Dropbox:Checkpoint/saves\n"
         "Listing SMB:Checkpoint/saves\n";
