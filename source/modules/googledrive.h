@@ -113,6 +113,7 @@ private:
     // be used (deleted, trashed, not shared with 3DSync any more).
     std::string _checkChosenFolder(const std::string &remoteName, const std::string &folderId);
     bool        _fatalError;
+    ConnectionFailures _connectionFailures; // see remoteparse.h
     bool        _listStopped; // a limit stopped _listFolderRecursiveImpl
     RemoteListLimits _limits;  // reset by each listFolderRecursive()
     // Find or create a single folder segment; returns folder ID or "".
@@ -125,6 +126,8 @@ private:
                                          std::map<std::string, DriveFileInfo> &result);
     // perform() with automatic 429 retry (up to 3 attempts, 10 s wait each).
     int         _performWithRetry();
+    // After a request gave up on a network error: see ConnectionFailures.
+    void         _countConnectionFailure(int curlRes);
 
     std::string _extractJsonString(const std::string &json, const std::string &key);
     std::string _urlEncode(const std::string &value);

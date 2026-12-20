@@ -84,6 +84,9 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
         int curlRes = _curl.perform();
         long status = _curl.getStatusCode();
         _learnAuthMethods();
+        // Any answer from the server: it is still there (ConnectionFailures).
+        if (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes))
+            _connectionFailures.answered();
 
         if (Curl::wasCancelled(curlRes))
         {
@@ -107,43 +110,54 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
                 svcSleepThread(2000000000LL);
                 continue;
             }
+            _countConnectionFailure(curlRes);
             return curlRes;
         }
 
-        if (status >= 200 && status < 300)
-            return 0;
-
-        if (status == 401 || status == 403)
+        switch (webdavStatusAction(status, expectedStatus, attempt < 2))
         {
+        case WEBDAV_STATUS_OK:
+            return 0;
+        case WEBDAV_STATUS_EXPECTED:
+            // A status the caller asked about is its business to report, not
+            // an error to announce here — see expectedStatus in the header.
+            // Checked before the login: a server refusing Depth: infinity
+            // answers 403 to an account it has just let in.
+            debugf("  HTTP %ld (expected by the caller) for %s\n", status,
+                   _curl.getURL().c_str());
+            return (int)status;
+        case WEBDAV_STATUS_AUTH_FATAL:
             printf(CONSOLE_RED "  FATAL: WebDAV authentication failed (HTTP %ld)."
                    CONSOLE_RESET "\n", status);
             printf("  Check Url, User and Password in 3DSync.ini.\n");
+            debugf("  %s\n", _curl.getURL().c_str());
             _fatalError = true;
             return (int)status;
-        }
-
-        if (status == 429 || (status >= 500 && status < 600))
-        {
-            if (attempt < 2)
-            {
-                printf("  WebDAV busy (HTTP %ld), waiting 5 seconds...\n", status);
-                _curl.rewindDownloadFile();
-                svcSleepThread(5000000000LL);
-                continue;
-            }
-        }
-
-        // A status the caller asked about is its business to report, not an
-        // error to announce here — see expectedStatus in the header.
-        bool expected = (expectedStatus != 0 && status == expectedStatus);
-        if (!expected)
+        case WEBDAV_STATUS_RETRY:
+            printf("  WebDAV busy (HTTP %ld), waiting 5 seconds...\n", status);
+            _curl.rewindDownloadFile();
+            svcSleepThread(5000000000LL);
+            continue;
+        case WEBDAV_STATUS_ERROR:
+        default:
             printf(CONSOLE_RED "  WebDAV error: HTTP %ld" CONSOLE_RESET "\n", status);
-        debugf("  HTTP %ld%s for %s\n", status, expected ? " (expected by the caller)" : "",
-               _curl.getURL().c_str());
-        return (int)status;
+            debugf("  HTTP %ld for %s\n", status, _curl.getURL().c_str());
+            return (int)status;
+        }
     }
     debugf("  giving up on %s after 3 attempts\n", _curl.getURL().c_str());
     return -1;
+}
+
+void WebDavRemote::_countConnectionFailure(int curlRes)
+{
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp())
+        return;
+    printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
+           displayName().c_str());
+    debugf("  %d requests in a row failed to reach the server\n",
+           _connectionFailures.count());
+    _fatalError = true;
 }
 
 bool WebDavRemote::connect()
@@ -190,7 +204,8 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
     {
         // Apache and Nextcloud refuse infinite depth; remember and let the
         // caller walk the tree one level at a time instead.
-        if (status == 403 || status == 507)
+        if (strcmp(depth, "infinity") == 0 &&
+            webdavStatusExpected(status, WEBDAV_EXPECT_DEPTH_REFUSAL))
         {
             debugf("PROPFIND Depth: %s on \"%s\" refused with HTTP %ld\n", depth,
                    printableName(requestPath).c_str(), status);
@@ -324,7 +339,7 @@ bool WebDavRemote::list(const std::string &root, const ExtensionFilter &filter,
     if (!_noInfiniteDepth)
     {
         std::vector<DavEntry> entries;
-        if (_propfind(root, "infinity", entries))
+        if (_propfind(root, "infinity", entries, NULL, WEBDAV_EXPECT_DEPTH_REFUSAL))
         {
             for (auto &entry : entries)
             {

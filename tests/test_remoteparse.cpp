@@ -516,6 +516,92 @@ TEST(webdavmkcol, a_network_error_is_not_a_status)
 }
 
 // ---------------------------------------------------------------------------
+// WebDAV: what one answer means (#82)
+// ---------------------------------------------------------------------------
+// Stock Apache (DavDepthInfinity Off) answers PROPFIND Depth: infinity with 403
+// to an account it has just let in; Nextcloud answers 507.
+
+TEST(webdavstatus, a_depth_refusal_is_expected_not_a_failed_login)
+{
+    CHECK_EQ(webdavStatusAction(403, WEBDAV_EXPECT_DEPTH_REFUSAL, true), WEBDAV_STATUS_EXPECTED);
+    CHECK_EQ(webdavStatusAction(403, WEBDAV_EXPECT_DEPTH_REFUSAL, false), WEBDAV_STATUS_EXPECTED);
+}
+
+TEST(webdavstatus, nextclouds_507_is_not_waited_out)
+{
+    CHECK_EQ(webdavStatusAction(507, WEBDAV_EXPECT_DEPTH_REFUSAL, true), WEBDAV_STATUS_EXPECTED);
+    // Without the expectation a 507 is a busy server, retried.
+    CHECK_EQ(webdavStatusAction(507, 0, true), WEBDAV_STATUS_RETRY);
+}
+
+TEST(webdavstatus, a_wrong_password_stays_a_failed_login)
+{
+    // 401 is never a depth refusal, not even on the infinite listing.
+    CHECK_EQ(webdavStatusAction(401, WEBDAV_EXPECT_DEPTH_REFUSAL, true), WEBDAV_STATUS_AUTH_FATAL);
+    // A 403 on any other request — the depth-one listing included — is.
+    CHECK_EQ(webdavStatusAction(403, 0, true), WEBDAV_STATUS_AUTH_FATAL);
+    CHECK_EQ(webdavStatusAction(403, 404, true), WEBDAV_STATUS_AUTH_FATAL);
+    CHECK_EQ(webdavStatusAction(403, WEBDAV_MKCOL_EXISTS_STATUS, true), WEBDAV_STATUS_AUTH_FATAL);
+}
+
+TEST(webdavstatus, other_answers)
+{
+    CHECK_EQ(webdavStatusAction(207, WEBDAV_EXPECT_DEPTH_REFUSAL, true), WEBDAV_STATUS_OK);
+    CHECK_EQ(webdavStatusAction(201, 0, true), WEBDAV_STATUS_OK);
+    CHECK_EQ(webdavStatusAction(405, WEBDAV_MKCOL_EXISTS_STATUS, true), WEBDAV_STATUS_EXPECTED);
+    CHECK_EQ(webdavStatusAction(404, 404, true), WEBDAV_STATUS_EXPECTED);
+    CHECK_EQ(webdavStatusAction(404, 0, true), WEBDAV_STATUS_ERROR);
+    CHECK_EQ(webdavStatusAction(429, 0, true), WEBDAV_STATUS_RETRY);
+    CHECK_EQ(webdavStatusAction(503, 0, false), WEBDAV_STATUS_ERROR); // out of attempts
+    CHECK_EQ(webdavStatusAction(409, WEBDAV_EXPECT_DEPTH_REFUSAL, true), WEBDAV_STATUS_ERROR);
+}
+
+TEST(webdavstatus, expected_matches)
+{
+    CHECK(webdavStatusExpected(403, WEBDAV_EXPECT_DEPTH_REFUSAL));
+    CHECK(webdavStatusExpected(507, WEBDAV_EXPECT_DEPTH_REFUSAL));
+    CHECK(!webdavStatusExpected(401, WEBDAV_EXPECT_DEPTH_REFUSAL));
+    CHECK(!webdavStatusExpected(405, 0)); // 0 expects nothing
+    CHECK(!webdavStatusExpected(0, 0));
+    CHECK(webdavStatusExpected(405, 405));
+}
+
+// ---------------------------------------------------------------------------
+// A remote that cannot be reached any more (#83)
+// ---------------------------------------------------------------------------
+
+TEST(connfail, two_requests_in_a_row_give_up)
+{
+    ConnectionFailures f;
+    CHECK(!f.gaveUp());
+    CHECK(f.gaveUp());
+    CHECK_EQ(f.count(), REMOTE_UNREACHABLE_AFTER);
+}
+
+TEST(connfail, a_brief_drop_keeps_the_remote)
+{
+    // One file fails on a Wi-Fi hiccup, the next one works: the remote stays.
+    ConnectionFailures f;
+    for (int i = 0; i < 10; i++)
+    {
+        CHECK(!f.gaveUp());
+        f.answered();
+        CHECK_EQ(f.count(), 0);
+    }
+}
+
+TEST(connfail, any_answer_resets)
+{
+    // An answer that refused something (a 404, a 550) still came from the
+    // server; only failures in a row count.
+    ConnectionFailures f;
+    CHECK(!f.gaveUp());
+    f.answered();
+    CHECK(!f.gaveUp());
+    CHECK(f.gaveUp());
+}
+
+// ---------------------------------------------------------------------------
 // FTP: moving an upload into place
 // ---------------------------------------------------------------------------
 // Checked with the curl CLI against a logging server: POSTQUOTE runs after

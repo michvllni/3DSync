@@ -154,6 +154,9 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
 
         int curlRes = _curl.perform();
         long status = _curl.getStatusCode();
+        // Any answer from the server: it is still there (ConnectionFailures).
+        if (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes))
+            _connectionFailures.answered();
 
         std::string date = _curl.getResponseHeader("Date");
         if (!date.empty())
@@ -182,6 +185,7 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
                 svcSleepThread(2000000000LL);
                 continue;
             }
+            _countConnectionFailure(curlRes);
             return curlRes;
         }
 
@@ -251,6 +255,17 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
     }
     debugf("  giving up on %s after 3 attempts\n", _curl.getURL().c_str());
     return -1; // exhausted retries
+}
+
+void Dropbox::_countConnectionFailure(int curlRes)
+{
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp())
+        return;
+    printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
+           displayName().c_str());
+    debugf("  %d requests in a row failed to reach the server\n",
+           _connectionFailures.count());
+    _fatalError = true;
 }
 
 // ---------------------------------------------------------------------------

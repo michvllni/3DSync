@@ -262,6 +262,27 @@ bool Curl::wasCancelled(int curlCode)
     return curlCode == CURLE_ABORTED_BY_CALLBACK;
 }
 
+bool Curl::isConnectionError(int curlCode)
+{
+    switch (curlCode)
+    {
+    case CURLE_COULDNT_RESOLVE_PROXY:
+    case CURLE_COULDNT_RESOLVE_HOST:
+    case CURLE_COULDNT_CONNECT:
+    case CURLE_FTP_ACCEPT_TIMEOUT:
+    case CURLE_FTP_CANT_GET_HOST:
+    case CURLE_PARTIAL_FILE:
+    case CURLE_OPERATION_TIMEDOUT:
+    case CURLE_SSL_CONNECT_ERROR:
+    case CURLE_GOT_NOTHING:
+    case CURLE_SEND_ERROR:
+    case CURLE_RECV_ERROR:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void Curl::printCertificateHelp(const char *remoteName, int curlCode, bool canOptOut) const
 {
     if (curlCode == CURLE_SSL_CACERT_BADFILE)

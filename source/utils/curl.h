@@ -36,6 +36,12 @@ public:
     // A file transfer stopped part way because the user pressed START (see
     // utils/cancel.h): not a failure to retry or announce.
     static bool wasCancelled(int curlCode);
+    // The server could not be reached, or the connection to it broke: no
+    // name, no connection, a timeout, a send or receive that failed, a TLS
+    // handshake cut off.  What ConnectionFailures (remoteparse.h) counts.
+    // Not a certificate error, not a cancelled transfer, not a local one
+    // such as a full SD card.
+    static bool isConnectionError(int curlCode);
     void setHeaders(curl_slist *headers);
     // Stream the request body from a FILE*.  When size >= 0 the body length is
     // announced with Content-Length; without it libcurl falls back to chunked

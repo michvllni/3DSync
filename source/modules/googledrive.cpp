@@ -424,6 +424,9 @@ int GoogleDrive::_performWithRetry()
     {
         int curlRes = _curl.perform();
         long status = _curl.getStatusCode();
+        // Any answer from the server: it is still there (ConnectionFailures).
+        if (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes))
+            _connectionFailures.answered();
 
         if (Curl::wasCancelled(curlRes))
         {
@@ -448,6 +451,7 @@ int GoogleDrive::_performWithRetry()
                 svcSleepThread(2000000000LL); // 2 s back-off
                 continue;
             }
+            _countConnectionFailure(curlRes);
             return curlRes;
         }
 
@@ -525,6 +529,17 @@ int GoogleDrive::_performWithRetry()
     }
     debugf("  giving up on %s after 3 attempts\n", _curl.getURL().c_str());
     return -1; // exhausted retries
+}
+
+void GoogleDrive::_countConnectionFailure(int curlRes)
+{
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp())
+        return;
+    printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
+           displayName().c_str());
+    debugf("  %d requests in a row failed to reach the server\n",
+           _connectionFailures.count());
+    _fatalError = true;
 }
 
 bool GoogleDrive::hasFatalError() const { return _fatalError; }
