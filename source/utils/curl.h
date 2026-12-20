@@ -42,12 +42,13 @@ public:
     // Not a certificate error, not a cancelled transfer, not a local one
     // such as a full SD card.
     static bool isConnectionError(int curlCode);
-    // The last request failed because the server offers no TLS version as
-    // new as MinTLS= (default 1.2) allows: mbedTLS's "not within min/max
-    // boundaries".  Retrying cannot help; MinTLS= can.
+    // The server refused the TLS handshake: no version as new as MinTLS=
+    // (default 1.2) allows ("not within min/max boundaries"), or a fatal
+    // alert during the handshake, which is how OpenSSL says the same (and
+    // also how it says "no common cipher").  Retrying cannot help.
     bool tlsVersionRefused(int curlCode) const;
-    // Says so on the console for remoteName, with the MinTLS= that would
-    // allow the next older version.  WebDAV and FTP only.
+    // Says so on the console for remoteName: likely TLS 1.0/1.1 only, or no
+    // 1.3 under MinTLS=1.3.  WebDAV and FTP only.
     void printTlsVersionHelp(const std::string &remoteName) const;
     // The last request was redirected somewhere _applyRedirectProtocols()
     // does not allow (an https request to http, ftp, ...), and so not sent

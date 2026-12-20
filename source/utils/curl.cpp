@@ -257,6 +257,15 @@ static CURLcode _sslContext(CURL *handle, void *sslConfig, void *userdata)
     return CURLE_OK;
 }
 
+// VerifyTLS=false: see _applyDefaults().
+static CURLcode _sslNoVerify(CURL *handle, void *sslConfig, void *userdata)
+{
+    (void)handle;
+    (void)userdata;
+    mbedtls_ssl_conf_authmode((mbedtls_ssl_config *)sslConfig, MBEDTLS_SSL_VERIFY_NONE);
+    return CURLE_OK;
+}
+
 bool Curl::isCertificateError(int curlCode)
 {
     return curlCode == CURLE_PEER_FAILED_VERIFICATION || curlCode == CURLE_SSL_CACERT_BADFILE;
@@ -429,7 +438,23 @@ Curl::Curl()
       _optionRefused(false)
 {
     _errorBuffer[0] = '\0';
-    curl_global_init(CURL_GLOBAL_ALL);
+    // libcurl seeds one random generator for all TLS connections here, from
+    // the 3DS's (sslcGenerateRandomData()).  If that fails, no handle: a
+    // generator that was never seeded must not make TLS keys.  libcurl 8.24
+    // ran its TLS setup only once even when it failed, and then let the next
+    // init through (docker/curl-3ds.patch makes the failure stick); the result
+    // is kept here as well, so it does not depend on that alone.
+    static int globalInit = -1; // -1 not yet, then the CURLcode
+    if (globalInit < 0)
+        globalInit = curl_global_init(CURL_GLOBAL_ALL);
+    if (globalInit != CURLE_OK)
+    {
+        _curl = NULL;
+        printf(CONSOLE_RED "  Network setup failed: the 3DS's" CONSOLE_RESET "\n");
+        printf(CONSOLE_RED "  secure random source is unavailable." CONSOLE_RESET "\n");
+        printf("  Restart the console and try again.\n");
+        return;
+    }
     _curl = curl_easy_init();
     if (!_curl)
     {
@@ -495,7 +520,13 @@ void Curl::_applyDefaults()
     {
         curl_easy_setopt(_curl, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(_curl, CURLOPT_SSL_VERIFYHOST, 0L);
-        curl_easy_setopt(_curl, CURLOPT_SSL_CTX_FUNCTION, (void *)NULL);
+        // libcurl 8.24 verifies with MBEDTLS_SSL_VERIFY_REQUIRED even then and
+        // clears only the flags its callback knows; mbedTLS's own key-usage
+        // checks would still refuse a NAS's self-made certificate.
+        // VerifyTLS=false means no check: as with libcurl 8.4.
+        if (curl_easy_setopt(_curl, CURLOPT_SSL_CTX_FUNCTION, _sslNoVerify) != CURLE_OK)
+            curl_easy_setopt(_curl, CURLOPT_SSL_CTX_FUNCTION, (void *)NULL);
+        curl_easy_setopt(_curl, CURLOPT_SSL_CTX_DATA, (void *)NULL);
     }
     curl_easy_setopt(_curl, CURLOPT_PIPEWAIT, 1L);
     curl_easy_setopt(_curl, CURLOPT_WRITEFUNCTION, _write_callback);
@@ -614,6 +645,13 @@ int Curl::perform()
         return CURLE_NOT_BUILT_IN; // see _applyDefaults(): not below TLS 1.2
     CURLcode rescode = curl_easy_perform(_curl);
     long status = getStatusCode();
+    // mbedTLS checks the certificate's key usage, extended key usage and (TLS
+    // 1.2) curve after the verify callback; a failure there ends the
+    // handshake as MBEDTLS_ERR_SSL_BAD_CERTIFICATE, which libcurl reports as
+    // a connect error (35).  It is a certificate problem: never retried, and
+    // explained as one (isCertificateError()).
+    if (rescode == CURLE_SSL_CONNECT_ERROR && strstr(_errorBuffer, "-0x7A00") != NULL)
+        rescode = CURLE_PEER_FAILED_VERIFICATION;
 
     // No printf here: the caller decides what a failure means.  A refused
     // FTP CWD is "nothing there yet" while listing, and announcing it as a

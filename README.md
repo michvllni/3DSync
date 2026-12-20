@@ -288,7 +288,8 @@ check stops that remote with an explanation instead of connecting anyway.
   `MinTLS=1.3` in its section. TLS 1.0 and 1.1 are no longer possible (0.9.2
   allowed them with `MinTLS=1.1`/`1.0`): a server that offers nothing newer
   needs an update. Any other value is reported at startup, and TLS 1.2 stays
-  the minimum.
+  the minimum. Certificates signed with SHA-1 or with RSA keys under 2048 bits
+  are no longer accepted from a CA (a `PinnedKey=` still works for them).
 - **A redirect never leaves HTTPS.** A server reached over `https://` may only
   redirect to another `https://` address.
 

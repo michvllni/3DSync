@@ -1,7 +1,11 @@
 devkitPro's 3ds-curl patch (3ds/curl/curl-8.4.0.patch in devkitPro/pacman-packages),
 ported to the libcurl the image builds (curl-builder in
-3dsync-devcontainer.Dockerfile), plus one change newer libcurl needs: no
-FD_CLOEXEC on sockets, which socu refuses (every connect failed).
+3dsync-devcontainer.Dockerfile), plus two changes: no FD_CLOEXEC on
+sockets, which socu refuses (every connect failed; also on the data
+connection Mode=active accepts), and Curl_ssl_init()
+keeping a failure: it ran the TLS backend's init once even when that failed
+(seeding the random generator from sslcGenerateRandomData()), and the next
+curl_global_init() then succeeded over an unseeded generator.
 
 --- a/lib/cf-socket.c
 +++ b/lib/cf-socket.c
@@ -50,6 +54,15 @@ FD_CLOEXEC on sockets, which socu refuses (every connect failed).
    int sockerr = 0;
    curl_socklen_t errSize = sizeof(sockerr);
  
+@@ -2372,7 +2385,7 @@
+     return CURLE_FTP_ACCEPT_FAILED;
+   }
+ #ifndef HAVE_ACCEPT4
+-#ifdef HAVE_FCNTL
++#if defined(HAVE_FCNTL) && !defined(__3DS__) /* as in socket_open() */
+   if(fcntl(s_accepted, F_SETFD, FD_CLOEXEC) < 0) {
+     failf(data, "fcntl set CLOEXEC: %s",
+           curlx_strerror(SOCKERRNO, errbuf, sizeof(errbuf)));
 --- a/lib/curl_addrinfo.c
 +++ b/lib/curl_addrinfo.c
 @@ -148,8 +148,10 @@
@@ -63,3 +76,27 @@ FD_CLOEXEC on sockets, which socu refuses (every connect failed).
  
      ca = curlx_malloc(sizeof(struct Curl_addrinfo) + ss_size + namelen);
      if(!ca) {
+--- a/lib/vtls/vtls.c
++++ b/lib/vtls/vtls.c
+@@ -150,14 +150,17 @@
+  */
+ int Curl_ssl_init(void)
+ {
+-  /* make sure this is only done once */
++  /* make sure this is only done once, and a failure stays one: the next
++     curl_global_init() must not succeed over a TLS backend (and its random
++     generator) that never initialised. */
++  static int init_result = 1;
+   if(init_ssl)
+-    return 1;
++    return init_result;
+   init_ssl = TRUE; /* never again */
+ 
+   if(Curl_ssl->init)
+-    return Curl_ssl->init();
+-  return 1;
++    init_result = Curl_ssl->init();
++  return init_result;
+ }
+ 
+ static bool ssl_prefs_check(struct Curl_cfilter *cf,

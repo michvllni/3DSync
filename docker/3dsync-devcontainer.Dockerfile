@@ -61,7 +61,9 @@ RUN git clone https://github.com/sahlberg/libsmb2.git /tmp/libsmb2 \
 # 3ds-mbedtls 2.28.8 (end of life; 2.28.10 fixed CVE-2025-27810 but was the
 # last 2.28 release).  3.6 brings TLS 1.3 and drops TLS 1.0/1.1.  Built with
 # devkitPro's 3DS config: the hardware entropy source, no platform entropy,
-# no timing or self-test.  docker/mbedtls-3.6-3ds.patch adds that source
+# no timing or self-test.  TLS 1.3 resumption only with a fresh (EC)DHE
+# exchange, never plain PSK, so a leaked server ticket key cannot open
+# recorded sessions.  docker/mbedtls-3.6-3ds.patch adds that source
 # (sslcGenerateRandomData()), failing the seeding when it fails, which
 # devkitPro's did not.  MBEDTLS_NET_C is off: libcurl does not use it with
 # 3.2 or later, and its socket code is what devkitPro had to patch.  The
@@ -98,6 +100,7 @@ RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3
     && python3 scripts/config.py unset MBEDTLS_NET_C \
     && python3 scripts/config.py unset MBEDTLS_TIMING_C \
     && python3 scripts/config.py unset MBEDTLS_SELF_TEST \
+    && python3 scripts/config.py unset MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED \
     && . /opt/devkitpro/3dsvars.sh \
     && cmake -S . -B build \
         -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/3DS.cmake \
@@ -113,7 +116,8 @@ RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3
 # libcurl, replacing devkitPro's 3ds-curl 8.4.0, built against the mbedTLS
 # above the way devkitPro's PKGBUILD builds 8.4.0: its configure options and
 # its patch, ported (docker/curl-3ds.patch: no TCP keepalive, no SO_ERROR
-# check, socu's 8-byte ai_addrlen; and no FD_CLOEXEC, which socu refuses).  Current libcurl sends a TLS
+# check, socu's 8-byte ai_addrlen; no FD_CLOEXEC, which socu refuses, on
+# connected and accepted sockets; and a failed TLS init that stays failed).  Current libcurl sends a TLS
 # close_notify itself, which 8.4 never did.  The tarball is pinned by
 # SHA-256, taken from the release whose GPG signature (Daniel Stenberg,
 # 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2) was checked.
