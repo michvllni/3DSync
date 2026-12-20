@@ -16,6 +16,6 @@
 // the format "major.minor.micro" — the Makefile splits it on the dots.
 // ---------------------------------------------------------------------------
 
-#define APP_VERSION "0.9.2"
+#define APP_VERSION "0.9.3"
 
 #endif
