@@ -97,3 +97,32 @@ std::string asciiLower(const std::string &s)
         c = (char)tolower((unsigned char)c);
     return out;
 }
+
+std::string normalizeLocalFolder(const std::string &path)
+{
+    std::string out;
+    for (char c : path)
+        if (!(c == '/' && !out.empty() && out[out.size() - 1] == '/'))
+            out += c;
+    while (out.size() > 1 && out[out.size() - 1] == '/')
+        out.erase(out.size() - 1);
+    return out;
+}
+
+// Whether `inner` is a folder below `outer`.
+static bool isBelow(const std::string &inner, const std::string &outer)
+{
+    if (outer == "/")
+        return inner.size() > 1 && inner[0] == '/';
+    return inner.size() > outer.size() + 1 && inner.compare(0, outer.size(), outer) == 0 &&
+           inner[outer.size()] == '/';
+}
+
+bool localFoldersOverlap(const std::string &a, bool aRecursive, const std::string &b,
+                         bool bRecursive)
+{
+    std::string la = asciiLower(a), lb = asciiLower(b);
+    if (la == lb)
+        return true;
+    return (aRecursive && isBelow(lb, la)) || (bRecursive && isBelow(la, lb));
+}

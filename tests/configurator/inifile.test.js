@@ -253,3 +253,15 @@ test('[Sync] is read back into the form', () => {
     let none = IniFile.fromIni('[FTP]\nHost=h\n[Paths]\nsaves=/s\n');
     assert.deepEqual(none.config.sync, { compare: true, compareUpTo: '', other: [] });
 });
+
+test('overlapping folders are found as the 3DS finds them (#59 B4)', () => {
+    const f = (name, path, recursive) => ({ name: name, path: path, recursive: recursive });
+    let found = IniFile.folderOverlap([f('all', '/3ds/Checkpoint', true), f('saves', '/3ds/Checkpoint/saves', true)]);
+    assert.equal(found.later.name, 'saves');
+    assert.equal(found.earlier.name, 'all');
+    assert.ok(IniFile.folderOverlap([f('a', '/3ds/x', false), f('b', '/3DS/X/', false)]));
+    assert.ok(IniFile.folderOverlap([f('inner', '/3ds/x/y', false), f('outer', '/3ds/x', true)]));
+    // Inside a shallow folder, or merely sharing a prefix: fine.
+    assert.equal(IniFile.folderOverlap([f('top', '/3ds/x', false), f('sub', '/3ds/x/y', true)]), null);
+    assert.equal(IniFile.folderOverlap([f('a', '/3ds/save', true), f('b', '/3ds/saves', true)]), null);
+});

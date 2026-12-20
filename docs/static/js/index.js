@@ -1820,6 +1820,12 @@ $(function () {
             : 'A whole number of KB, e.g. 4096; 0 for any size';
         setFieldError($compareUpTo, compareProblem);
         if (compareProblem) error = true;
+        // The 3DS leaves the later of two overlapping folders out of every sync.
+        let overlap = IniFile.folderOverlap(folders);
+        $('#paths-note').text(overlap ? overlap.later.name + ' (' + overlap.later.path + ') and ' +
+            overlap.earlier.name + ' (' + overlap.earlier.path + ') would sync the same files: a folder ' +
+            'inside a folder synced with its subfolders is synced already.' : '').toggleClass('warn', !!overlap);
+        if (overlap) error = true;
         folders.forEach(function (f) { f.filter = (folderFilters[f.name.toLowerCase()] || '').trim(); });
         config.folders = folders;
         config.filter = $filter.val();

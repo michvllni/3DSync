@@ -3,6 +3,7 @@
 
 #include <ctime>
 #include <map>
+#include <vector>
 #include <string>
 
 // Record of one file's last-known sync state.
@@ -23,6 +24,9 @@ struct ManifestEntry
 // "drive|/3ds/Checkpoint/saves/Game/001.sav" — see SyncProvider::manifestPrefix().
 // "local|<full local path>" is the 3DS's own copy as of the last sync: its
 // mtime, size and generation, and no tag.
+// A key as the manifest stores it: see manifest.cpp.
+std::string manifestKey(const std::string &key);
+
 class Manifest
 {
 public:
@@ -39,6 +43,9 @@ public:
     ManifestEntry get(const std::string &key) const;
     void set(const std::string &key, const ManifestEntry &entry);
     void remove(const std::string &key);
+    // Every record of one local file, whatever its scope: the keys ending in
+    // "|<localPath>".  Walks the whole manifest.
+    std::vector<std::pair<std::string, ManifestEntry>> recordsOf(const std::string &localPath) const;
 
 private:
     std::string _path;

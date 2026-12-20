@@ -39,6 +39,18 @@ public:
     bool failDownloads = false;
     bool fatalOnList = false;
     bool fatalOnFindRoot = false;
+    // ensureRoot() finds and creates nothing, as a remote refusing mkdir.
+    bool failEnsureRoot = false;
+    // Transfers that succeed before every later one fails: a connection
+    // lost part way through a run.  -1: never.
+    int failUploadsAfter = -1;
+    int failDownloadsAfter = -1;
+    // A failing download leaves half the file behind in "<local>.3dstmp",
+    // as a backend cut off mid-transfer does before finishDownload().
+    bool leaveTempOnFailure = false;
+    // Change tags that are empty, in listings and from uploads, as a server
+    // reporting neither size nor time would give.
+    bool emptyTags = false;
     // Folders already on the remote, by name as passed to findRoot().  Empty:
     // findRoot() never finds one, like a remote that does not implement it.
     std::set<std::string> folders;
@@ -68,6 +80,8 @@ public:
     std::string ensureRoot(const std::string &remoteName) override
     {
         ensuredRoots.push_back(remoteName);
+        if (failEnsureRoot)
+            return "";
         return "/root/" + remoteName;
     }
 
@@ -100,7 +114,7 @@ public:
         {
             RemoteFileInfo info;
             info.relPath = entry.first;
-            info.tag = entry.second.tag;
+            info.tag = emptyTags ? std::string() : entry.second.tag;
             info.id = entry.second.id.empty() ? ("id" + entry.first) : entry.second.id;
             if (reportSizes)
                 info.size = (long long)entry.second.content.size();
@@ -112,11 +126,19 @@ public:
     bool download(const RemoteFileInfo &file, const std::string &localPath) override
     {
         downloaded.push_back(file.relPath);
-        if (failDownloads)
-            return false;
-
         auto it = files.find(file.relPath);
-        if (it == files.end())
+        bool fail = failDownloads ||
+                    (failDownloadsAfter >= 0 && (int)downloaded.size() > failDownloadsAfter);
+        if (fail && leaveTempOnFailure && it != files.end())
+        {
+            FILE *tmp = fopen((localPath + ".3dstmp").c_str(), "wb");
+            if (tmp)
+            {
+                fwrite(it->second.content.data(), 1, it->second.content.size() / 2, tmp);
+                fclose(tmp);
+            }
+        }
+        if (fail || it == files.end())
             return false;
 
         FILE *fp = fopen(localPath.c_str(), "wb");
@@ -134,7 +156,7 @@ public:
         (void)root;
         (void)existing;
         uploaded.push_back(relPath);
-        if (failUploads)
+        if (failUploads || (failUploadsAfter >= 0 && (int)uploaded.size() > failUploadsAfter))
             return false;
 
         std::string content = readLocal(localPath);
@@ -144,7 +166,7 @@ public:
         file.id = "id" + relPath;
         files[relPath] = file;
 
-        outTag = file.tag;
+        outTag = emptyTags ? std::string() : file.tag;
         outId = file.id;
         return true;
     }

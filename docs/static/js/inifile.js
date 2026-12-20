@@ -513,11 +513,37 @@
         return { config: config, report: report };
     }
 
+    // Two folders that would both sync one file, as the 3DS refuses them
+    // (localFoldersOverlap in pathutil.cpp): the same folder, or one inside a
+    // recursive folder's.  Case and repeated or trailing slashes don't count.
+    // The first such pair, later one first, or null.
+    function folderOverlap(folders) {
+        function norm(path) {
+            let p = String(path || '').replace(/\/+/g, '/').toLowerCase();
+            while (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+            return p;
+        }
+        function below(inner, outer) {
+            if (outer === '/') return inner.length > 1 && inner[0] === '/';
+            return inner.length > outer.length + 1 && inner.startsWith(outer) && inner[outer.length] === '/';
+        }
+        for (let i = 0; i < folders.length; i++) {
+            for (let j = 0; j < i; j++) {
+                let a = norm(folders[j].path), b = norm(folders[i].path);
+                if (a === b || (folders[j].recursive !== false && below(b, a)) ||
+                    (folders[i].recursive !== false && below(a, b)))
+                    return { later: folders[i], earlier: folders[j] };
+            }
+        }
+        return null;
+    }
+
     let api = {
         TYPES: TYPES, DEFAULT_DROPBOX_APP_KEY: DEFAULT_DROPBOX_APP_KEY, INI_FIELDS: INI_FIELDS,
         isSealed: isSealed, sectionName: sectionName, displayName: displayName, syncsFolder: syncsFolder,
         onlyFolders: onlyFolders, withCarried: withCarried, toIni: toIni, parseIni: parseIni, fromIni: fromIni,
-        pinnedKeyProblem: pinnedKeyProblem, caCertProblem: caCertProblem, caCertFromFile: caCertFromFile
+        pinnedKeyProblem: pinnedKeyProblem, caCertProblem: caCertProblem, caCertFromFile: caCertFromFile,
+        folderOverlap: folderOverlap
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.IniFile = api;

@@ -209,7 +209,14 @@ bool Manifest::load()
             _dirty = true; // migrated: worth writing back
         }
 
-        _entries[key] = entry;
+        // Written before keys were spelled one way: two spellings of one
+        // file keep the record with the newer generation.
+        std::string canonical = manifestKey(key);
+        if (canonical != key)
+            _dirty = true;
+        auto seen = _entries.find(canonical);
+        if (seen == _entries.end() || seen->second.generation < entry.generation)
+            _entries[canonical] = entry;
         pos = objEnd + 1;
     }
     debugf("manifest: %d entries from %s\n", (int)_entries.size(), _path.c_str());
@@ -274,14 +281,48 @@ bool Manifest::saveIfChanged()
     return !_dirty || save();
 }
 
+// The local path in a key ("<scope>|<path>"), spelled one way only (#59
+// N11, S4): FAT ignores case, so "/3DS/Saves/A.sav" and "/3ds/saves/a.sav"
+// are one file, and "/3ds//saves/" one folder.  ASCII case only, as FAT's
+// own folding on the 3DS; a path never holds a '|', which FAT refuses.
+std::string manifestKey(const std::string &key)
+{
+    size_t bar = key.rfind('|');
+    if (bar == std::string::npos)
+        return key;
+    std::string out = key.substr(0, bar + 1);
+    for (size_t i = bar + 1; i < key.size(); i++)
+    {
+        char c = key[i];
+        if (c == '/' && !out.empty() && out[out.size() - 1] == '/')
+            continue;
+        out += (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    if (out.size() > bar + 2 && out[out.size() - 1] == '/')
+        out.erase(out.size() - 1);
+    return out;
+}
+
+std::vector<std::pair<std::string, ManifestEntry>>
+Manifest::recordsOf(const std::string &localPath) const
+{
+    std::vector<std::pair<std::string, ManifestEntry>> out;
+    const std::string tail = manifestKey("|" + localPath);
+    for (auto &e : _entries)
+        if (e.first.size() > tail.size() &&
+            e.first.compare(e.first.size() - tail.size(), tail.size(), tail) == 0)
+            out.push_back(e);
+    return out;
+}
+
 bool Manifest::has(const std::string &key) const
 {
-    return _entries.count(key) > 0;
+    return _entries.count(manifestKey(key)) > 0;
 }
 
 ManifestEntry Manifest::get(const std::string &key) const
 {
-    auto it = _entries.find(key);
+    auto it = _entries.find(manifestKey(key));
     if (it != _entries.end()) return it->second;
     return ManifestEntry{};
 }
@@ -290,19 +331,20 @@ void Manifest::set(const std::string &key, const ManifestEntry &entry)
 {
     // The engine rewrites records it only confirmed, and a run that changed
     // nothing should not write the file per entry.
-    auto it = _entries.find(key);
+    const std::string k = manifestKey(key);
+    auto it = _entries.find(k);
     if (it != _entries.end() && it->second.localMtime == entry.localMtime &&
         it->second.localSize == entry.localSize &&
         it->second.remoteTag == entry.remoteTag && it->second.remoteId == entry.remoteId &&
         it->second.generation == entry.generation)
         return;
-    _entries[key] = entry;
+    _entries[k] = entry;
     _dirty = true;
 }
 
 void Manifest::remove(const std::string &key)
 {
-    if (_entries.erase(key) > 0)
+    if (_entries.erase(manifestKey(key)) > 0)
         _dirty = true;
 }
 
