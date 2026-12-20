@@ -281,7 +281,11 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
         RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
         if (verdict == REMOTE_FOLDER_SKIP)
         {
-            debugf("a folder with an unsafe name skipped\n");
+            // Not entered; listed under its own name instead, so the engine
+            // refuses and reports it like any unsafe name.
+            RemoteFileInfo unsafe;
+            unsafe.relPath = childRel;
+            out[childRel] = unsafe;
             continue;
         }
         if (verdict == REMOTE_FOLDER_TOO_DEEP)

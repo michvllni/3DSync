@@ -294,7 +294,11 @@ bool WebDavRemote::_listDepthOne(const std::string &root, const std::string &pre
             RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
             if (verdict == REMOTE_FOLDER_SKIP)
             {
-                debugf("a folder with an unsafe name skipped\n");
+                // Not entered; listed under its own name instead, so the engine
+                // refuses and reports it like any unsafe name.
+                RemoteFileInfo unsafe;
+                unsafe.relPath = childRel;
+                out[childRel] = unsafe;
                 continue;
             }
             if (verdict == REMOTE_FOLDER_TOO_DEEP)

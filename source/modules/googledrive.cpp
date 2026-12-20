@@ -657,7 +657,10 @@ void GoogleDrive::_listFolderRecursiveImpl(const std::string &folderId,
             RemoteFolderVerdict verdict = remoteFolderVerdict(rel);
             if (verdict == REMOTE_FOLDER_SKIP)
             {
-                debugf("a folder with an unsafe name skipped\n");
+                // Not entered; listed under its own name instead, so the
+                // engine refuses and reports it like any unsafe name.
+                item.relPath = rel;
+                result[rel] = item;
                 continue;
             }
             if (verdict == REMOTE_FOLDER_TOO_DEEP)

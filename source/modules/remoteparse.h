@@ -22,9 +22,10 @@ long long parseListedSize(const std::string &text);
 
 // Whether a recursive listing goes into a remote folder, given its path from
 // the sync root ("/a/b").  A folder whose name isSafeRelativePath() refuses is
-// skipped: every file in it would be refused anyway, and its name never
-// reaches the console.  Past REMOTE_MAX_DEPTH levels the listing stops, so a
-// server nesting folders without end cannot exhaust the 3DS's stack.
+// not entered (every file in it would be refused anyway): the lister puts the
+// folder itself in the listing, and the engine reports it as an unsafe name.
+// Past REMOTE_MAX_DEPTH levels the listing stops, so a server nesting folders
+// without end cannot exhaust the 3DS's stack.
 const int REMOTE_MAX_DEPTH = 32;
 enum RemoteFolderVerdict
 {
