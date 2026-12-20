@@ -158,6 +158,13 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
                 // check a User and Password they never set says nothing.
                 printf("  The server refused an anonymous login.\n");
                 printf("  Set User and Password if it needs one.\n");
+                if (_tls == FTP_TLS_REQUIRE)
+                {
+                    // Stock vsftpd: "530 Anonymous sessions may not use
+                    // encryption".  TLS=try reconnects without it.
+                    printf("  Some servers refuse anonymous logins\n");
+                    printf("  over TLS: TLS=try allows plaintext.\n");
+                }
             }
             else
             {
@@ -179,8 +186,9 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
             return res;
         case CURLE_USE_SSL_FAILED:
             printf(CONSOLE_RED "  FATAL: the server does not support FTPS." CONSOLE_RESET "\n");
-            printf("  Set TLS=try or TLS=none in 3DSync.ini\n");
-            printf("  to allow plaintext.\n");
+            printf("  TLS is required unless 3DSync.ini says\n");
+            printf("  otherwise: TLS=none allows plaintext\n");
+            printf("  (password and files unencrypted).\n");
             _fatalError = true;
             return res;
         case CURLE_COULDNT_RESOLVE_HOST:

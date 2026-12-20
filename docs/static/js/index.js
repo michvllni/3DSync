@@ -903,7 +903,7 @@ $(function () {
         let host = $('#ftp-host').val();
         let m = host.match(/^(ftps?):\/\/(?:([^@\/]*)@)?([^\/:]+)(?::(\d+))?(\/.*)?$/i);
         if (m) {
-            if (m[1].toLowerCase() === 'ftps' && $('#ftp-tls').val() === 'try') $('#ftp-tls').val('implicit');
+            if (m[1].toLowerCase() === 'ftps' && $('#ftp-tls').val() === 'require') $('#ftp-tls').val('implicit');
             if (m[2] && $('#ftp-user').val() === '') setVal('ftp-user', decodeURIComponent(m[2].split(':')[0]));
             if (m[4] && $('#ftp-port').val() === '') setVal('ftp-port', m[4]);
             if (m[5] && m[5] !== '/' && $('#ftp-path').val() === '') setVal('ftp-path', decodeURIComponent(m[5]));
@@ -921,14 +921,16 @@ $(function () {
     function updateFtpNote() {
         let tls = $('#ftp-tls').val();
         let notes = {
-            try: '',
+            try: 'Falls back to plaintext when the server does not offer TLS &mdash; and someone on the network '
+                + 'can make it look that way, then read the password. Only for a server without TLS on a '
+                + 'network you trust; otherwise require it.',
             require: '',
             implicit: 'Implicit TLS is the older ftps:// scheme, normally on port 990. Most servers today use '
                 + 'explicit TLS instead &mdash; pick that unless yours says otherwise.',
             none: 'Without TLS, the password and every file cross the network unencrypted. Only use this on a '
                 + 'network you trust.'
         };
-        $('#ftp-tls-note').html(notes[tls]).toggleClass('warn', tls === 'none');
+        $('#ftp-tls-note').html(notes[tls]).toggleClass('warn', tls === 'none' || tls === 'try');
     }
 
     $('#ftp-tls').on('change', updateFtpNote);

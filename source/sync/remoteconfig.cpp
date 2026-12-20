@@ -331,11 +331,13 @@ RemoteConfigs parseRemotes(const std::map<std::string, std::string> &values,
         if (remote.type == REMOTE_FTP)
         {
             std::string tls = asciiLower(valueOf(values, section, "tls"));
-            if (tls.empty() || tls == "try")
+            // Empty is require: with try, an attacker on the network can hide
+            // the server's AUTH TLS, and the login then goes out in the clear.
+            if (tls == "try")
                 remote.ftpTls = "try";
             else if (tls == "none" || tls == "implicit")
                 remote.ftpTls = tls;
-            else if (tls == "require" || tls == "required" || tls == "explicit")
+            else if (tls.empty() || tls == "require" || tls == "required" || tls == "explicit")
                 remote.ftpTls = "require";
             else
             {

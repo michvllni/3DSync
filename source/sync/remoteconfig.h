@@ -76,9 +76,10 @@ struct RemoteConfig
     // How the server's TLS certificate is checked.  Only WebDAV and FTP can
     // change it from the public roots, or turn it off.
     TlsTrust tls;
-    // FTP's TLS=, checked: "none", "try", "require" or "implicit".  An unknown
+    // FTP's TLS=, checked: "none", "try", "require" or "implicit"; "require"
+    // when the line is missing (TLS=try can be stripped, see README).  An unknown
     // value is an issue and reads as "require", never as a weaker mode.
-    std::string ftpTls = "try";
+    std::string ftpTls = "require";
     // Google Drive's Folder.<name>=: the Drive folder chosen in the
     // configurator for the entry of that name (lowercased), used as its folder
     // as it is, with no lookup by name above it.  A name that is no
