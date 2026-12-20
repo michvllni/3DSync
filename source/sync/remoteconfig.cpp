@@ -1,5 +1,7 @@
 #include "remoteconfig.h"
 
+#include "../modules/remoteparse.h"
+
 #include <ctype.h>
 #include <limits>
 
@@ -331,11 +333,27 @@ RemoteConfigs parseRemotes(const std::map<std::string, std::string> &values,
         if (remote.type == REMOTE_FTP)
         {
             std::string tls = asciiLower(valueOf(values, section, "tls"));
-            if (tls.empty() || tls == "try")
+            // Empty is require: with try, an attacker on the network can hide
+            // the server's AUTH TLS, and the login then goes out in the clear.
+            if (tls == "try")
+            {
                 remote.ftpTls = "try";
+                // The configurator wrote TLS=try until v0.9.2, so most files
+                // still say so: tell a named user what it risks.  Anonymous
+                // logins have no password to lose and often need it.
+                std::string user = valueOf(values, section, "user");
+                if (!user.empty() && !isAnonymousFtpUser(user))
+                    result.issues.push_back(issue(section, "TLS=try can leak the password",
+                                                  {"TLS=try in [" + section + "] falls back",
+                                                   "  to plaintext, and someone on the",
+                                                   "  network can force that to read the",
+                                                   "  password. Use TLS=require unless the",
+                                                   "  server has no TLS."},
+                                                  false));
+            }
             else if (tls == "none" || tls == "implicit")
                 remote.ftpTls = tls;
-            else if (tls == "require" || tls == "required" || tls == "explicit")
+            else if (tls.empty() || tls == "require" || tls == "required" || tls == "explicit")
                 remote.ftpTls = "require";
             else
             {

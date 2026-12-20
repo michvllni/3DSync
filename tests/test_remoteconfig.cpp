@@ -300,13 +300,36 @@ TEST(remoteconfig, dropbox_and_drive_keep_the_public_roots)
         CHECK(!i.leftOut);
 }
 
+TEST(remoteconfig, ftp_tls_try_and_none_are_kept_when_asked_for)
+{
+    Values v = {{"ftp=host", "h"}, {"ftp=tls", "Try"}, {"ftp:b=host", "h"}, {"ftp:b=tls", "none"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    CHECK_STR_EQ(r.remotes[0].ftpTls, "try");
+    CHECK_STR_EQ(r.remotes[1].ftpTls, "none");
+    CHECK(r.issues.empty());
+}
+
+TEST(remoteconfig, ftp_tls_try_with_a_named_user_is_pointed_out)
+{
+    // What the configurator wrote before v0.9.2: kept, but not silently.
+    Values v = {{"ftp=host", "h"}, {"ftp=user", "alice"}, {"ftp=tls", "try"},
+                {"ftp:anon=host", "h"}, {"ftp:anon=user", "Anonymous"}, {"ftp:anon=tls", "try"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    CHECK_STR_EQ(r.remotes[0].ftpTls, "try");
+    CHECK_STR_EQ(r.remotes[1].ftpTls, "try");
+    CHECK_EQ(r.issues.size(), (size_t)1);
+    CHECK_STR_EQ(r.issues[0].section, "ftp");
+    CHECK(!r.issues[0].leftOut);
+}
+
 TEST(remoteconfig, ftp_tls_is_checked_and_a_typo_requires_tls)
 {
     Values v = {{"ftp=host", "h"}, {"ftp:b=host", "h"}, {"ftp:b=tls", "Explicit"},
                 {"ftp:c=host", "h"}, {"ftp:c=tls", "requier"}};
     RemoteConfigs r = parseRemotes(v, ENTRIES);
     CHECK_EQ(r.remotes.size(), (size_t)3);
-    CHECK_STR_EQ(r.remotes[0].ftpTls, "try");
+    // No TLS= line: required, since try can be stripped.
+    CHECK_STR_EQ(r.remotes[0].ftpTls, "require");
     CHECK_STR_EQ(r.remotes[1].ftpTls, "require");
     CHECK_STR_EQ(r.remotes[2].ftpTls, "require");
     CHECK_EQ(r.issues.size(), (size_t)1);

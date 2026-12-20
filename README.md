@@ -191,7 +191,7 @@ Port=                     ; optional, defaults to 21 (990 for TLS=implicit)
 User=<username>
 Password=<password>
 Path=                     ; optional base directory
-TLS=try                   ; none | try | require | implicit
+TLS=require               ; require (default) | try | none | implicit
 Mode=passive              ; passive | active
 PinnedKey=                ; optional, see "Server certificates"
 CACert=                   ; optional, see "Server certificates"
@@ -199,14 +199,16 @@ VerifyTLS=                ; optional, false: don't check the certificate
 MinTLS=                   ; optional, 1.1 or 1.0 for a server without TLS 1.2
 ```
 
-`TLS=try` (the default) encrypts the session when the server offers `AUTH TLS`
-and falls back to plaintext when it does not. Use `require` to refuse an
-unencrypted session, or `implicit` for the older `ftps://` on port 990. `try`
-only protects against someone listening: an attacker who can alter the
-connection can make the server look as if it offered no TLS, and the login
-then goes out unencrypted. Use `require` wherever the server supports it. A
-`TLS=` value 3DSync does not know is reported at startup and treated as
-`require`.
+`TLS=require` (the default, also when the line is missing) encrypts the
+session with `AUTH TLS` and refuses a server that does not offer it. `implicit`
+is the older `ftps://` on port 990. `TLS=try` falls back to plaintext when the
+server does not offer TLS, which only protects against someone listening: an
+attacker who can alter the connection can make the server look as if it
+offered no TLS, and the login then goes out unencrypted. Use `try` or `none`
+only for a server without TLS, on a network you trust. A `TLS=` value 3DSync
+does not know is reported at startup and treated as `require`. (Before v0.9.2
+a missing `TLS=` meant `try`, and the configurator wrote `TLS=try`; such a file
+keeps it until you change the line.)
 
 An **anonymous** login (no `User=` line, or `User=anonymous` / `User=ftp`)
 with `TLS=try` also falls back to plaintext when the server accepts TLS but

@@ -601,7 +601,9 @@ static FtpTlsMode parseTlsMode(std::string value)
         return FTP_TLS_REQUIRE;
     if (value == "implicit")
         return FTP_TLS_IMPLICIT;
-    return FTP_TLS_TRY; // RemoteConfig::ftpTls is checked, so this is "try"
+    if (value == "try")
+        return FTP_TLS_TRY;
+    return FTP_TLS_REQUIRE; // RemoteConfig::ftpTls is checked; never weaker by accident
 }
 
 // ---------------------------------------------------------------------------
