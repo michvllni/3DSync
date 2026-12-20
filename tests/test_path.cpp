@@ -124,3 +124,33 @@ TEST(path, server_text_keeps_its_lines_but_no_other_control_characters)
     CHECK_STR_EQ(printableText("line one\nline two"), "line one\nline two");
     CHECK_STR_EQ(printableText("<h1>\x1b[2J404</h1>\r\n"), "<h1>?[2J404</h1>?\n");
 }
+
+TEST(path, a_local_folder_is_spelled_one_way)
+{
+    CHECK_STR_EQ(normalizeLocalFolder("/3ds//Checkpoint/saves/"), "/3ds/Checkpoint/saves");
+    CHECK_STR_EQ(normalizeLocalFolder("/"), "/");
+    CHECK_STR_EQ(normalizeLocalFolder("//"), "/");
+}
+
+// #59 B4: which [Paths] entries could both pick up one file.
+TEST(path, overlapping_local_folders)
+{
+    CHECK(localFoldersOverlap("/3ds/x", false, "/3DS/X", true));
+    CHECK(localFoldersOverlap("/3ds/Checkpoint", true, "/3ds/Checkpoint/saves", true));
+    CHECK(localFoldersOverlap("/3ds/Checkpoint/saves", false, "/3ds/Checkpoint", true));
+    CHECK(localFoldersOverlap("/", true, "/3ds", false));
+    // Inside a shallow folder: it never looks in a subfolder.
+    CHECK(!localFoldersOverlap("/3ds/Checkpoint", false, "/3ds/Checkpoint/saves", true));
+    // A shared prefix is not a parent.
+    CHECK(!localFoldersOverlap("/3ds/save", true, "/3ds/saves", true));
+}
+
+// What FAT refuses in a name never reaches the 3DS; a '|' would also read
+// as a manifest scope (#59 review).
+TEST(path, names_fat_refuses_are_unsafe)
+{
+    const char *bad[] = {"/x|/3ds/saves/q.sav", "/a<b", "/a>b", "/a:b", "/a\"b", "/a?b", "/a*b"};
+    for (const char *name : bad)
+        CHECK(!isSafeRelativePath(name));
+    CHECK(isSafeRelativePath("/Game/save (1).sav"));
+}

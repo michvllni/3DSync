@@ -3,6 +3,7 @@
 
 #include <ctime>
 #include <map>
+#include <vector>
 #include <string>
 
 // Record of one file's last-known sync state.
@@ -17,6 +18,9 @@ struct ManifestEntry
     // n-way engine; syncengine.cpp then falls back to comparing mtime and size.
     long long generation;
 };
+
+// A key as the manifest stores it: see manifest.cpp.
+std::string manifestKey(const std::string &key);
 
 // Persists sync state to /3ds/3DSync/manifest.json.
 // Keys are "<provider prefix>|<full local path>", e.g.
@@ -39,11 +43,15 @@ public:
     ManifestEntry get(const std::string &key) const;
     void set(const std::string &key, const ManifestEntry &entry);
     void remove(const std::string &key);
+    // Every record of one local file, whatever its scope: the keys ending in
+    // "|<localPath>".  Walks the whole manifest.
+    std::vector<std::pair<std::string, ManifestEntry>> recordsOf(const std::string &localPath) const;
 
 private:
     std::string _path;
     std::map<std::string, ManifestEntry> _entries;
     void recoverInterruptedSave();
+    void foldLoadedKeys(const std::vector<std::pair<std::string, ManifestEntry>> &loaded);
     bool _dirty;
 };
 

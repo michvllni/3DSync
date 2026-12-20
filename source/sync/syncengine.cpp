@@ -71,6 +71,30 @@ std::string join(const std::vector<std::string> &names)
     return out;
 }
 
+// Whether a remote not taking part in this run (offline, or routed away by
+// Only=) was last synced with a generation of at least `generation`: the
+// manifest records it under a scope none of the sides has.
+bool newestOutOfReach(const Manifest &manifest, const std::string &localPath,
+                      const std::string &localKey, const std::vector<Side> &sides,
+                      long long generation, const std::set<std::string> &configuredScopes)
+{
+    for (auto &rec : manifest.recordsOf(localPath))
+    {
+        if (rec.first == manifestKey(localKey) || rec.second.generation < generation)
+            continue;
+        // A remote taken out of the config never comes back to deliver it.
+        std::string scope = rec.first.substr(0, rec.first.rfind('|'));
+        if (!configuredScopes.empty() && !configuredScopes.count(scope))
+            continue;
+        bool aSide = false;
+        for (auto &s : sides)
+            aSide = aSide || manifestKey(s.key) == rec.first;
+        if (!aSide)
+            return true;
+    }
+    return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -82,7 +106,10 @@ static bool uploadTo(Side &s, const std::string &relPath, const std::string &loc
                      long long generation, SyncSummary &summary, SyncUi &ui)
 {
     std::string tag, id;
-    if (!s.p->provider->upload(s.p->root, relPath, localPath, s.file, tag, id))
+    // Over the remote's own copy as it spells it: on a server that tells
+    // case apart, "a.sav" would be a second file next to its "A.sav".
+    const std::string &remoteRel = (s.file && !s.file->relPath.empty()) ? s.file->relPath : relPath;
+    if (!s.p->provider->upload(s.p->root, remoteRel, localPath, s.file, tag, id))
     {
         debugf("upload failed: %s -> %s %s%s\n", localPath.c_str(), s.p->label.c_str(),
                s.p->root.c_str(), relPath.c_str());
@@ -252,8 +279,8 @@ EntryPlan::~EntryPlan() {}
 // ---------------------------------------------------------------------------
 static bool decideFile(std::vector<Participant *> &live, Manifest &manifest,
                        const std::string &relPath, const std::string &localPath,
-                       long long compareUpTo, SyncSummary &summary, SyncUi &ui,
-                       FilePlan &plan)
+                       long long compareUpTo, const std::set<std::string> &configuredScopes,
+                       SyncSummary &summary, SyncUi &ui, FilePlan &plan)
 {
     LocalFile local = statLocal(localPath);
     const std::string localKey = LOCAL_PREFIX + localPath;
@@ -272,8 +299,13 @@ static bool decideFile(std::vector<Participant *> &live, Manifest &manifest,
     }
 
     std::vector<Side> &sides = plan.sides;
+    const std::string folded = asciiLower(relPath);
     for (Participant *p : live)
     {
+        // Two spellings there: neither is this file's, and writing either
+        // could replace the other.  The 3DS and every other side go on.
+        if (p->caseClashes.count(folded))
+            continue;
         Side s;
         s.p = p;
         s.key = p->keyPrefix + "|" + localPath;
@@ -468,6 +500,36 @@ static bool decideFile(std::vector<Participant *> &live, Manifest &manifest,
         {
             debugf("  -> only on a sink, left alone\n");
             return true;
+        }
+        // The best of them may be older than the last version synced (#59
+        // B5).  Numbered above it, it would overwrite the newest everywhere,
+        // a backup included.  Never number an older copy above one a side
+        // still holds.
+        if (hasBase && sides[source].held < base.generation)
+        {
+            int newest = source;
+            for (size_t i = 0; i < sides.size(); i++)
+                if (sides[i].file && sides[i].p->sink && !sides[i].changed &&
+                    sides[i].held > sides[newest].held)
+                    newest = (int)i;
+            if (sides[newest].held >= base.generation)
+            {
+                debugf("  -> the newest version is on %s, a backup\n",
+                       sides[newest].p->label.c_str());
+                source = newest;
+            }
+            else if (newestOutOfReach(manifest, localPath, localKey, sides, base.generation,
+                                      configuredScopes))
+            {
+                printf(CONSOLE_RED "  Not restored, only an older version is here:\n" CONSOLE_RESET);
+                printf("    %s\n", printableName(localPath).c_str());
+                summary.problems.push_back(printableName(localPath) +
+                                           " (the newest version is on a remote not reached)");
+                return true; // PLAN_NOTHING: tried again next run
+            }
+            else
+                debugf("  -> the newest version is on no remote any more; restoring "
+                       "the newest left, g%lld\n", sides[source].held);
         }
     }
 
@@ -767,6 +829,65 @@ static bool listEntry(std::vector<Participant> &participants, const SyncEntry &e
     if (!anyListed)
         return false;
 
+    // --- One file, whatever the case of its name (#59 S4) ---
+    // FAT ignores case, so "A.sav" from a remote is the 3DS's "a.sav": each
+    // remote's files are keyed by one spelling, the 3DS's when it has the
+    // file.  Two names on one remote that differ only in case are one file
+    // on the 3DS: which one belongs there is not ours to guess, so that
+    // remote is left out of it (Participant::caseClashes), and the summary
+    // says so; the 3DS and every other remote still sync it.
+    std::map<std::string, std::string> spelling; // folded -> the one used
+    for (auto &f : entry.localFiles)
+        spelling.insert(std::make_pair(asciiLower(f), f));
+    for (auto &p : participants)
+    {
+        p.caseClashes.clear();
+        if (!p.listed)
+            continue;
+        std::map<std::string, std::string> seen;
+        for (auto &rf : p.files)
+        {
+            // Files the filter leaves out are never synced, so two
+            // spellings of one are nobody's problem.
+            if (!entry.filter.matches(rf.first))
+                continue;
+            std::string folded = asciiLower(rf.first);
+            auto it = seen.find(folded);
+            if (it == seen.end())
+            {
+                seen[folded] = rf.first;
+                continue;
+            }
+            if (p.caseClashes.insert(folded).second)
+            {
+                printf(CONSOLE_RED "  %s has two names differing\n  only in case, left out there:\n" CONSOLE_RESET,
+                       p.label.c_str());
+                printf("    %s\n    %s\n", printableName(it->second).c_str(),
+                       printableName(rf.first).c_str());
+                summary.problems.push_back(p.label + ":" + entry.remoteName + printableName(rf.first) +
+                                           " (two names differ only in case)");
+            }
+        }
+    }
+    for (auto &p : participants)
+    {
+        if (!p.listed)
+            continue;
+        std::map<std::string, RemoteFileInfo> byName;
+        for (auto &rf : p.files)
+        {
+            std::string folded = asciiLower(rf.first);
+            if (p.caseClashes.count(folded))
+                continue;
+            const std::string &name = spelling.insert(std::make_pair(folded, rf.first)).first->second;
+            if (name != rf.first)
+                debugf("%s: %s is the 3DS's %s\n", p.label.c_str(), printableName(rf.first).c_str(),
+                       printableName(name).c_str());
+            byName[name] = rf.second;
+        }
+        p.files.swap(byName);
+    }
+
     // Build the full set of relative paths to consider: everything local, plus
     // everything on a remote that is not only receiving.
     // The extension filter applies to every side, so a remote-only file it
@@ -817,7 +938,7 @@ bool syncEntry(std::vector<Participant> &participants, Manifest &manifest,
 
         FilePlan plan;
         if (!decideFile(live, manifest, relPath, entry.localBase + relPath, entry.compareUpTo,
-                        summary, ui, plan))
+                        entry.configuredScopes, summary, ui, plan))
             return false;
         applyFile(plan, manifest, summary, ui);
     }
@@ -851,7 +972,7 @@ bool planEntry(std::vector<Participant> &participants, Manifest &manifest,
 
         std::unique_ptr<FilePlan> file(new FilePlan);
         if (!decideFile(live, manifest, relPath, entry.localBase + relPath, entry.compareUpTo,
-                        summary, ui, *file))
+                        entry.configuredScopes, summary, ui, *file))
             return false;
         plan.files.push_back(std::move(file));
     }

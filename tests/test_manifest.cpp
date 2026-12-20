@@ -481,3 +481,50 @@ TEST(manifest, a_save_after_a_failed_swap_keeps_the_newer_state)
     CHECK(reloaded.load());
     CHECK(reloaded.has("drive|/later"));
 }
+
+// #59 N11, S4: the local path in a key is spelled one way, as FAT sees it.
+TEST(manifest, one_file_has_one_key_whatever_its_spelling)
+{
+    ManifestFile file;
+    Manifest manifest(file.path());
+    manifest.set("smb://Host/Share|/3DS/Saves//Game/A.sav", makeEntry(1, 2, "t", "i"));
+    CHECK(manifest.has("smb://Host/Share|/3ds/saves/game/a.sav"));
+    CHECK(!manifest.has("smb://host/share|/3ds/saves/game/a.sav")); // the scope keeps its case
+    CHECK_STR_EQ(manifestKey("local|/3ds/x/"), "local|/3ds/x");
+    CHECK_STR_EQ(manifestKey("local|/"), "local|/");
+    CHECK_EQ(manifest.recordsOf("/3ds/SAVES/game/a.sav").size(), (size_t)1);
+    manifest.remove("smb://Host/Share|/3ds/saves/game/A.sav");
+    CHECK(!manifest.has("smb://Host/Share|/3DS/Saves//Game/A.sav"));
+}
+
+TEST(manifest, keys_written_before_are_folded_on_load)
+{
+    ManifestFile file;
+    file.writeRaw("{\n"
+                  "  \"drive|/3DS/a.sav\": {\"mtime\": 1, \"size\": 2, \"tag\": \"old\", \"id\": \"i\", \"gen\": 1},\n"
+                  "  \"drive|/3ds//A.sav\": {\"mtime\": 3, \"size\": 4, \"tag\": \"new\", \"id\": \"i\", \"gen\": 2}\n"
+                  "}\n");
+    Manifest manifest(file.path());
+    CHECK(manifest.load());
+    CHECK_STR_EQ(manifest.get("drive|/3ds/a.sav").remoteTag, "new");
+    CHECK(manifest.saveIfChanged()); // rewritten folded
+    CHECK(file.readRaw().find("/3DS/") == std::string::npos);
+}
+
+// A Paths= respelled under an older 3DSync left the old spelling's records
+// behind at a higher generation; the live spelling's must win (#59 review).
+TEST(manifest, folding_keeps_the_live_spelling_not_the_higher_generation)
+{
+    ManifestFile file;
+    file.writeRaw("{\n"
+                  "  \"local|/3DS/a.sav\": {\"mtime\": 100, \"size\": 2, \"tag\": \"\", \"id\": \"\", \"gen\": 5},\n"
+                  "  \"drive|/3DS/a.sav\": {\"mtime\": 100, \"size\": 2, \"tag\": \"stale\", \"id\": \"i\", \"gen\": 5},\n"
+                  "  \"local|/3ds/a.sav\": {\"mtime\": 200, \"size\": 2, \"tag\": \"\", \"id\": \"\", \"gen\": 2},\n"
+                  "  \"drive|/3ds/a.sav\": {\"mtime\": 200, \"size\": 2, \"tag\": \"live\", \"id\": \"i\", \"gen\": 2}\n"
+                  "}\n");
+    Manifest manifest(file.path());
+    CHECK(manifest.load());
+    CHECK_EQ((long long)manifest.get("local|/3ds/a.sav").localMtime, 200LL);
+    CHECK_STR_EQ(manifest.get("drive|/3ds/a.sav").remoteTag, "live");
+    CHECK_EQ(manifest.get("drive|/3ds/a.sav").generation, 2LL);
+}

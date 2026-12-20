@@ -87,6 +87,11 @@ struct ConfiguredPath
 {
     SyncEntry entry;
     bool recursive;
+    // The earlier entry this one overlaps (#59 B4), "" when none: it is
+    // then left out of every sync.  Two entries reaching one file through
+    // two remote folders would share its manifest records, each making the
+    // other's copy look changed.
+    std::string overlaps;
 };
 
 // Every configured path, in the order a sync runs them, without walking the
@@ -111,7 +116,9 @@ static std::vector<ConfiguredPath> configuredPaths(const INIReader &reader)
         std::string prefix;
         if (!parsePathKey(kv.first, dir, path.recursive, prefix))
             continue;
-        path.entry.localBase = kv.second;
+        // One spelling of the folder (#59 N11): "/3ds/saves/" and
+        // "/3ds//saves" are "/3ds/saves", in the manifest and in overlaps.
+        path.entry.localBase = normalizeLocalFolder(kv.second);
         // The name is also the remote folder, which a case-sensitive server
         // (FTP, WebDAV) only finds spelled as the user wrote it (#71).
         path.entry.name = kv.first.substr(prefix.size());
@@ -119,6 +126,14 @@ static std::vector<ConfiguredPath> configuredPaths(const INIReader &reader)
         path.entry.direction = dir;
         path.entry.filter = filters.forEntry(path.entry.name);
         path.entry.compareUpTo = compareUpTo;
+        for (auto &earlier : paths)
+            if (earlier.overlaps.empty() &&
+                localFoldersOverlap(earlier.entry.localBase, earlier.recursive,
+                                    path.entry.localBase, path.recursive))
+            {
+                path.overlaps = earlier.entry.remoteName;
+                break;
+            }
         paths.push_back(path);
     }
     return paths;
@@ -741,6 +756,21 @@ static std::vector<ConfigIssue> configIssues(const INIReader &reader,
         issue.leftOut = false;
         issues.push_back(issue);
     }
+    for (auto &path : configuredPaths(reader))
+    {
+        if (path.overlaps.empty())
+            continue;
+        ConfigIssue issue;
+        issue.section = "paths";
+        issue.brief = path.entry.remoteName + " overlaps " + path.overlaps;
+        issue.lines = {"[Paths] " + path.entry.remoteName + " overlaps " + path.overlaps + ":",
+                       "  both would sync the same files. Left",
+                       "  out until one folder is changed. A",
+                       "  folder inside a recursive path's",
+                       "  folder is in that path already."};
+        issue.leftOut = true;
+        issues.push_back(issue);
+    }
     bool compare;
     if (!parseCompareConflicts(reader.Get("sync", "compareconflicts", ""), compare))
     {
@@ -811,6 +841,8 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
     std::vector<std::string> unticked;
     for (size_t i = 0; i < paths.size(); i++)
     {
+        if (!paths[i].overlaps.empty())
+            continue; // a config issue, and under "Not synced"
         if (i < selected.size() && !selected[i])
         {
             unticked.push_back(paths[i].entry.remoteName);
@@ -832,6 +864,19 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
         frontend::setLastResult("no path selected", false);
         return;
     }
+
+    // Every configured remote's manifest scope, connected or not: a record
+    // under any other belongs to a remote taken out of the config.  The
+    // providers only store their settings until connect().
+    std::set<std::string> scopes;
+    for (auto &config : remotes.remotes)
+    {
+        std::unique_ptr<SyncProvider> probe(makeProvider(reader, config));
+        if (probe)
+            scopes.insert(manifestScope(config, probe->manifestPrefix()));
+    }
+    for (auto &entry : syncEntries)
+        entry.configuredScopes = scopes;
 
     Manifest manifest("/3ds/3DSync/manifest.json");
     manifest.load();

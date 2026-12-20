@@ -36,6 +36,17 @@ bool isSafeRelativePath(const std::string &relPath);
 // and Folder.<name>= compare path names in.
 std::string asciiLower(const std::string &s);
 
+// A local folder from the config without repeated or trailing slashes:
+// "/3ds//saves/" is "/3ds/saves".  "/" stays "/".
+std::string normalizeLocalFolder(const std::string &path);
+
+// Whether two [Paths] entries could both pick up one file (#59 B4): the
+// same folder, or one inside a recursive entry's folder.  Inside a shallow
+// entry's folder is fine: it never looks in a subfolder.  Case is ignored,
+// as FAT does; both normalised by normalizeLocalFolder().
+bool localFoldersOverlap(const std::string &a, bool aRecursive, const std::string &b,
+                         bool bRecursive);
+
 // A name from a remote made safe to print before isSafeRelativePath() has
 // passed it: control characters (ESC, newline ...) become '?', so a server
 // cannot recolour the log or fake a line in it.

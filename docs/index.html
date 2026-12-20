@@ -385,6 +385,10 @@ Backup=/3ds/MyGame</code></pre>
             <code>roms/nds</code>). It is also the name <code>Only=</code> refers to.
           </li>
           <li><strong>LocalPath</strong> is the absolute path on the SD card.</li>
+          <li>Two entries must not reach the same files: the same <strong>LocalPath</strong> twice, or one folder
+            inside another entry's folder that is synced with its subfolders (<code>[Paths]</code>,
+            <code>[UploadPaths]</code>). 3DSync reports the later one at startup and leaves it out until that is
+            changed. A folder inside a <code>[ShallowPaths]</code> folder is fine.</li>
           <li>Bidirectional entries use a <strong>manifest</strong> (<code>/3ds/3DSync/manifest.json</code>) to detect
             which side changed.</li>
           <li>Upload-only entries push the local file to every remote taking part and never download. A

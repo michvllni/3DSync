@@ -441,6 +441,90 @@ TEST(nway, restoring_a_deleted_file_does_not_resend_it)
     CHECK_EQ(f.a.uploaded.size() + f.b.uploaded.size() + f.c.uploaded.size(), (size_t)0);
 }
 
+// #59 B5: a deleted save is restored from the newest version, never from an
+// older one numbered above it, which would overwrite the newest everywhere.
+namespace
+{
+void deleteOnThe3ds(Fixture &f)
+{
+    std::string path = f.local.path() + SAVE;
+    CHECK_EQ(remove(path.c_str()), 0);
+}
+} // namespace
+
+TEST(nway, a_deleted_save_is_restored_from_a_backup_holding_the_newest)
+{
+    Fixture f;
+    f.sinkC = true;
+    f.syncedEverywhere("v1");
+    // Only the backup is reached when the 3DS makes v2.
+    f.useA = f.useB = false;
+    f.local.write(SAVE, "v2", 1700000900);
+    CHECK(f.run());
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v2"));
+    f.clearCalls();
+
+    deleteOnThe3ds(f);
+    f.useA = f.useB = true;
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v2"));
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.c.uploaded.size(), (size_t)0);
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, an_older_copy_waits_while_the_newest_is_out_of_reach)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.useA = f.useC = false;
+    f.local.write(SAVE, "v2", 1700000900);
+    CHECK(f.run());
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v2"));
+    f.clearCalls();
+
+    // B, the only one with v2, is offline: v1 must not come back numbered
+    // above it.
+    deleteOnThe3ds(f);
+    f.useA = f.useC = true;
+    f.useB = false;
+    CHECK(f.run());
+    CHECK(!f.local.exists(SAVE));
+    CHECK_EQ(f.summary.problems.size(), (size_t)1);
+    CHECK_EQ(f.a.downloaded.size() + f.c.downloaded.size(), (size_t)0);
+    CHECK_EQ(f.a.uploaded.size() + f.c.uploaded.size(), (size_t)0);
+
+    // B back: v2 is restored and reaches A and C.
+    f.useB = true;
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v2"));
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, the_newest_left_is_restored_once_the_newest_is_gone)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.useA = f.useC = false;
+    f.local.write(SAVE, "v2", 1700000900);
+    CHECK(f.run());
+    f.clearCalls();
+
+    // v2 deleted on the 3DS and on B: v1 on A and C is all that is left.
+    deleteOnThe3ds(f);
+    f.b.files.erase(SAVE);
+    f.useA = f.useC = true;
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v1"));
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.summary.problems.size(), (size_t)0);
+}
+
 TEST(nway, a_fatal_error_on_one_remote_leaves_the_others_syncing)
 {
     Fixture f;
@@ -582,4 +666,209 @@ TEST(nway, a_leftover_name_from_a_remote_never_reaches_the_3ds)
     CHECK(!f.local.exists("/game.sav.3dstmp"));
     CHECK_EQ(f.a.downloaded.size(), (size_t)1);
     CHECK(f.b.files.find("/game.sav.3dsbak") == f.b.files.end());
+}
+
+// #59 S4: FAT ignores case, so a remote's "A.sav" is the 3DS's "a.sav".
+TEST(nway, a_name_differing_only_in_case_is_the_same_file)
+{
+    Fixture f;
+    f.local.write("/Game/a.sav", "v1", 1700000000);
+    f.a.setRemote("/Game/A.sav", "v1 on A");
+    f.ui.answers.push_back("3DS"); // both new: the first run asks
+    f.entry.localFiles.clear();
+    f.entry.localFiles.push_back("/Game/a.sav");
+    std::vector<Participant> parts;
+    parts.push_back(Participant(f.a, "A", f.a.prefix));
+    CHECK(syncEntry(parts, f.manifest, f.entry, f.summary, f.ui));
+    // One file, one question: kept from the 3DS, uploaded over A's own
+    // spelling, never as a second file.
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)1);
+    CHECK_EQ(f.a.files["/Game/A.sav"].content, std::string("v1"));
+    CHECK_EQ(f.a.files.count("/Game/a.sav"), (size_t)0);
+    CHECK_EQ(f.a.files.size(), (size_t)1);
+    CHECK_EQ(f.a.downloaded.size(), (size_t)0);
+    CHECK(f.manifest.has(f.key(f.a, "/Game/a.sav")));
+    f.clearCalls();
+
+    // Changed on A, under A's spelling: downloaded into the 3DS's file.
+    f.a.setRemote("/Game/A.sav", "v2 from A");
+    parts.clear();
+    parts.push_back(Participant(f.a, "A", f.a.prefix));
+    CHECK(syncEntry(parts, f.manifest, f.entry, f.summary, f.ui));
+    CHECK_EQ(f.local.read("/Game/a.sav"), std::string("v2 from A"));
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, two_names_differing_only_in_case_leave_only_that_remote_out)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.local.write(SAVE, "v2 newest", 1700000900);
+    // A hostile or confused A: a second spelling next to the save.
+    f.a.setRemote("/Game/001.SAV", "planted");
+    CHECK(f.run());
+    // B and C still get the 3DS's newest; A's two files are left as they are.
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v2 newest"));
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v2 newest"));
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.a.files["/Game/001.SAV"].content, std::string("planted"));
+    CHECK_EQ(f.a.uploaded.size() + f.a.downloaded.size(), (size_t)0);
+    CHECK_EQ(f.local.read(SAVE), std::string("v2 newest"));
+    CHECK_EQ(f.summary.problems.size(), (size_t)1);
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, a_clash_on_one_remote_does_not_stop_a_restore_from_the_others)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.a.setRemote("/Game/001.SAV", "planted");
+    std::string path = f.local.path() + SAVE;
+    CHECK_EQ(remove(path.c_str()), 0);
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v1"));
+}
+
+// A remote taken out of the config never delivers its newest copy: the
+// newest left is restored instead of waiting for ever.
+TEST(nway, a_remote_no_longer_configured_does_not_block_a_restore)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.useA = f.useC = false;
+    f.local.write(SAVE, "v2", 1700000900);
+    CHECK(f.run());
+    f.clearCalls();
+
+    // B, the only one with v2, is removed from the config.
+    deleteOnThe3ds(f);
+    f.useA = f.useC = true;
+    f.useB = false;
+    f.entry.configuredScopes.insert(f.a.prefix);
+    f.entry.configuredScopes.insert(f.c.prefix);
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v1"));
+    CHECK_EQ(f.summary.problems.size(), (size_t)0);
+}
+
+// #59 T1: remotes that fail part way, leave half a file, or have no tags.
+namespace
+{
+bool hasFailure(const SyncSummary &s, const std::string &action)
+{
+    for (auto &f : s.failures)
+        if (f.action == action)
+            return true;
+    return false;
+}
+} // namespace
+
+TEST(nway, a_connection_lost_part_way_leaves_the_rest_for_the_next_run)
+{
+    Fixture f;
+    f.useB = f.useC = false;
+    f.a.setRemote("/one.sav", "one");
+    f.a.setRemote("/two.sav", "two");
+    f.a.failDownloadsAfter = 1;
+    CHECK(f.run());
+    CHECK(f.local.exists("/one.sav"));
+    CHECK(!f.local.exists("/two.sav"));
+    CHECK(hasFailure(f.summary, "download"));
+    f.clearCalls();
+
+    f.a.failDownloadsAfter = -1;
+    CHECK(f.run());
+    CHECK_EQ(f.local.read("/two.sav"), std::string("two"));
+    CHECK_EQ(f.a.downloaded.size(), (size_t)1);
+    CHECK_EQ(f.a.uploaded.size(), (size_t)0);
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, an_upload_lost_part_way_is_sent_again_without_a_conflict)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.useC = false;
+    f.local.write(SAVE, "v2", 1700000900);
+    f.b.failUploadsAfter = 0;
+    CHECK(f.run());
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v1"));
+    f.clearCalls();
+
+    f.b.failUploadsAfter = -1;
+    CHECK(f.run());
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v2"));
+    CHECK_EQ(f.a.uploaded.size(), (size_t)0);
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, half_a_download_never_replaces_the_save)
+{
+    Fixture f;
+    f.syncedEverywhere("version one, long enough to halve");
+    f.a.setRemote(SAVE, "version two, long enough to halve");
+    f.a.failDownloads = true;
+    f.a.leaveTempOnFailure = true;
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("version one, long enough to halve"));
+    CHECK(f.local.exists(std::string(SAVE) + ".3dstmp"));
+    CHECK_EQ(f.b.uploaded.size() + f.c.uploaded.size(), (size_t)0);
+    f.clearCalls();
+
+    f.a.failDownloads = false;
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("version two, long enough to halve"));
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, a_remote_without_tags_does_not_look_changed_every_run)
+{
+    Fixture f;
+    f.useB = f.useC = false;
+    f.a.emptyTags = true;
+    f.local.write(SAVE, "v1", 1700000000);
+    CHECK(f.run());
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v1"));
+    f.clearCalls();
+
+    CHECK(f.run());
+    CHECK_EQ(f.a.downloaded.size() + f.a.uploaded.size(), (size_t)0);
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, a_remote_folder_that_cannot_be_made_leaves_that_remote_out)
+{
+    Fixture f;
+    f.b.failEnsureRoot = true;
+    f.local.write(SAVE, "v1", 1700000000);
+    CHECK(f.run());
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.b.uploaded.size(), (size_t)0);
+    CHECK_EQ(f.summary.problems.size(), (size_t)1);
+}
+
+// Two spellings of a file the filter leaves out are nobody's problem.
+TEST(nway, a_clash_among_filtered_out_files_is_not_reported)
+{
+    Fixture f;
+    f.entry.filter = ExtensionFilter::parse("sav");
+    f.a.setRemote("/README.txt", "x");
+    f.a.setRemote("/readme.txt", "y");
+    CHECK(f.run());
+    CHECK_EQ(f.summary.problems.size(), (size_t)0);
+}
+
+// Upload only: a clash on one remote leaves only that remote out.
+TEST(nway, a_clash_on_one_backup_does_not_stop_the_others)
+{
+    Fixture f;
+    f.entry.direction = SYNC_UPLOAD_ONLY;
+    f.local.write(SAVE, "v1", 1700000000);
+    f.a.setRemote("/Game/001.SAV", "x");
+    f.a.setRemote("/Game/001.sav", "y");
+    CHECK(f.run());
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.a.uploaded.size(), (size_t)0);
 }
