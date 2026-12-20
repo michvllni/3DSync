@@ -235,7 +235,7 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
     struct smb2dir *dir = smb2_opendir(_smb2, dirPath.c_str());
     if (!dir)
     {
-        printf("SMB: cannot list %s: %s\n", dirPath.c_str(), _error());
+        printf("SMB: cannot list %s: %s\n", printableName(dirPath).c_str(), _error());
         return false;
     }
 
@@ -271,27 +271,17 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
         }
     }
     smb2_closedir(_smb2, dir);
-    debugf("\"%s\": %d subdir(s), %d file(s) so far\n", dirPath.c_str(),
+    debugf("\"%s\": %d subdir(s), %d file(s) so far\n", printableName(dirPath).c_str(),
            (int)subdirs.size(), (int)out.size());
 
     for (auto &sub : subdirs)
     {
         std::string childPath = dirPath.empty() ? sub : dirPath + "/" + sub;
         std::string childRel = prefix + "/" + sub;
-        RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
-        if (verdict == REMOTE_FOLDER_SKIP)
+        const char *why = _limits.refuse(childRel);
+        if (why)
         {
-            // Not entered; listed under its own name instead, so the engine
-            // refuses and reports it like any unsafe name.
-            RemoteFileInfo unsafe;
-            unsafe.relPath = childRel;
-            out[childRel] = unsafe;
-            continue;
-        }
-        if (verdict == REMOTE_FOLDER_TOO_DEEP)
-        {
-            printf("SMB: folders nested more than %d deep;\n  listing stopped.\n",
-                   REMOTE_MAX_DEPTH);
+            printf("SMB: %s;\n  listing stopped.\n", why);
             return false;
         }
         if (!_listInto(childPath, childRel, out))
@@ -306,6 +296,7 @@ bool SmbRemote::list(const std::string &root, const ExtensionFilter &filter,
     (void)filter; // every file costs the same here, filtered or not
     if (!_ensureSession())
         return false;
+    _limits = RemoteListLimits();
     bool ok = _listInto(root, "", out);
     _settle(ok);
     return ok;

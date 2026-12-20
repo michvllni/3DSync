@@ -40,5 +40,8 @@ std::string asciiLower(const std::string &s);
 // passed it: control characters (ESC, newline ...) become '?', so a server
 // cannot recolour the log or fake a line in it.
 std::string printableName(const std::string &name);
+// The same for several lines of server text (a response body, an error
+// message): newlines are kept, every other control character becomes '?'.
+std::string printableText(const std::string &text);
 
 #endif

@@ -661,22 +661,25 @@ TEST(remoteparse, a_listed_size_is_plain_digits_or_unknown)
     CHECK_EQ(parseListedSize("9999999999999999999999"), -1LL);
 }
 
-TEST(remoteparse, a_remote_folder_is_listed_only_when_safe_and_not_too_deep)
+TEST(remoteparse, a_listing_stops_past_its_depth_or_its_folder_budget)
 {
-    CHECK_EQ((int)remoteFolderVerdict("/saves"), (int)REMOTE_FOLDER_LIST);
-    CHECK_EQ((int)remoteFolderVerdict("/saves/Game {EU}"), (int)REMOTE_FOLDER_LIST);
-    // Every file in these would be refused anyway; their names stay off the
-    // console.
-    CHECK_EQ((int)remoteFolderVerdict("/saves/\x1b[31mred"), (int)REMOTE_FOLDER_SKIP);
-    CHECK_EQ((int)remoteFolderVerdict("/saves/a\nSync complete."), (int)REMOTE_FOLDER_SKIP);
-    CHECK_EQ((int)remoteFolderVerdict("/saves/.."), (int)REMOTE_FOLDER_SKIP);
-    CHECK_EQ((int)remoteFolderVerdict("/x.3dsbak"), (int)REMOTE_FOLDER_SKIP);
+    RemoteListLimits limits;
+    CHECK(limits.refuse("/saves") == NULL);
+    // Unsafe names are entered: the engine reports the files inside.
+    CHECK(limits.refuse("/saves/\x1b[31mred") == NULL);
 
     std::string deep;
     for (int i = 0; i < REMOTE_MAX_DEPTH; i++)
         deep += "/d";
-    CHECK_EQ((int)remoteFolderVerdict(deep), (int)REMOTE_FOLDER_LIST);
-    CHECK_EQ((int)remoteFolderVerdict(deep + "/d"), (int)REMOTE_FOLDER_TOO_DEEP);
+    CHECK(limits.refuse(deep) == NULL);
+    CHECK(limits.refuse(deep + "/d") != NULL);
+
+    // Two symlinks back to their parent: every level doubles the folders.
+    RemoteListLimits loop;
+    int entered = 0;
+    while (loop.refuse("/a/b") == NULL && entered <= REMOTE_MAX_FOLDERS)
+        entered++;
+    CHECK_EQ(entered, REMOTE_MAX_FOLDERS);
 }
 
 TEST(remoteparse, a_brace_in_a_drive_name_keeps_the_rest_of_its_object)

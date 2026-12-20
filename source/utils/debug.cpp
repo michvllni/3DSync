@@ -2,6 +2,7 @@
 
 #include "console.h"
 #include "fsutil.h"
+#include "pathutil.h"
 
 #include <cctype>
 #include <cstdarg>
@@ -267,7 +268,8 @@ void debugBody(const char *label, const std::string &body)
         return;
     }
 
-    std::string safe = debugRedact(body);
+    // Server text: an ESC in it would recolour the log.
+    std::string safe = printableText(debugRedact(body));
     if (safe.size() <= MAX_BODY_DUMP)
     {
         debugf("%s (%d bytes):\n%s\n", label, (int)body.size(), safe.c_str());

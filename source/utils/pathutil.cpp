@@ -81,6 +81,15 @@ std::string printableName(const std::string &name)
     return out;
 }
 
+std::string printableText(const std::string &text)
+{
+    std::string out = text;
+    for (char &c : out)
+        if (((unsigned char)c < 0x20 && c != '\n') || c == 0x7f)
+            c = '?';
+    return out;
+}
+
 std::string asciiLower(const std::string &s)
 {
     std::string out(s);

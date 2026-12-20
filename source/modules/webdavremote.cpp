@@ -193,12 +193,12 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
         if (status == 403 || status == 507)
         {
             debugf("PROPFIND Depth: %s on \"%s\" refused with HTTP %ld\n", depth,
-                   requestPath.c_str(), status);
+                   printableName(requestPath).c_str(), status);
             _noInfiniteDepth = true;
             return false;
         }
         debugf("PROPFIND Depth: %s on \"%s\" failed with %d (HTTP %ld)\n", depth,
-               requestPath.c_str(), res, status);
+               printableName(requestPath).c_str(), res, status);
         return false;
     }
 
@@ -211,7 +211,7 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
     // Depth 0 only ever describes the root, which is never listed.
     if (out.size() == before && strcmp(depth, "0") != 0)
         debugf("PROPFIND on \"%s\" parsed no entries below \"%s\" from %d bytes\n",
-               requestPath.c_str(), rootHref.c_str(), (int)body.size());
+               printableName(requestPath).c_str(), rootHref.c_str(), (int)body.size());
     return true;
 }
 
@@ -291,20 +291,10 @@ bool WebDavRemote::_listDepthOne(const std::string &root, const std::string &pre
 
         if (entry.isCollection)
         {
-            RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
-            if (verdict == REMOTE_FOLDER_SKIP)
+            const char *why = _limits.refuse(childRel);
+            if (why)
             {
-                // Not entered; listed under its own name instead, so the engine
-                // refuses and reports it like any unsafe name.
-                RemoteFileInfo unsafe;
-                unsafe.relPath = childRel;
-                out[childRel] = unsafe;
-                continue;
-            }
-            if (verdict == REMOTE_FOLDER_TOO_DEEP)
-            {
-                printf("WebDAV: folders nested more than %d deep;\n  listing stopped.\n",
-                       REMOTE_MAX_DEPTH);
+                printf("WebDAV: %s;\n  listing stopped.\n", why);
                 return false;
             }
             _collections.insert(normalizeRemotePath(childPath));
@@ -330,6 +320,7 @@ bool WebDavRemote::list(const std::string &root, const ExtensionFilter &filter,
                         std::map<std::string, RemoteFileInfo> &out)
 {
     (void)filter; // every file costs the same here, filtered or not
+    _limits = RemoteListLimits();
     if (!_noInfiniteDepth)
     {
         std::vector<DavEntry> entries;

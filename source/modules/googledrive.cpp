@@ -18,7 +18,7 @@ GoogleDrive::GoogleDrive(const std::string &clientId, const std::string &clientS
                          const std::string &directToken)
     : _token(directToken), _clientId(clientId), _clientSecret(clientSecret),
       _refreshToken(refreshToken), _folderId(folderId), _uploadCount(0),
-      _fatalError(false), _listTooDeep(false)
+      _fatalError(false), _listStopped(false)
 {
 }
 
@@ -460,7 +460,7 @@ int GoogleDrive::_performWithRetry()
         std::string errMsg = _extractJsonString(_curl.getResponse(), "message");
         printf(CONSOLE_RED "  Drive API error: HTTP %ld" CONSOLE_RESET "\n", status);
         if (!errMsg.empty())
-            printf(CONSOLE_RED "  %s" CONSOLE_RESET "\n", errMsg.c_str());
+            printf(CONSOLE_RED "  %s" CONSOLE_RESET "\n", printableName(errMsg).c_str());
         debugf("  %s (attempt %d/3)\n", _curl.getURL().c_str(), attempt + 1);
         if (errMsg.empty())
             debugf("  the response carried no \"message\" field\n");
@@ -654,24 +654,15 @@ void GoogleDrive::_listFolderRecursiveImpl(const std::string &folderId,
         std::string rel = prefix + "/" + item.name;
         if (item.isFolder)
         {
-            RemoteFolderVerdict verdict = remoteFolderVerdict(rel);
-            if (verdict == REMOTE_FOLDER_SKIP)
+            const char *why = _limits.refuse(rel);
+            if (why)
             {
-                // Not entered; listed under its own name instead, so the
-                // engine refuses and reports it like any unsafe name.
-                item.relPath = rel;
-                result[rel] = item;
-                continue;
-            }
-            if (verdict == REMOTE_FOLDER_TOO_DEEP)
-            {
-                printf("Drive: folders nested more than %d deep;\n  listing stopped.\n",
-                       REMOTE_MAX_DEPTH);
-                _listTooDeep = true;
+                printf("Drive: %s;\n  listing stopped.\n", why);
+                _listStopped = true;
                 return;
             }
             _listFolderRecursiveImpl(item.id, rel, result);
-            if (_listTooDeep)
+            if (_listStopped)
                 return;
         }
         else
@@ -685,7 +676,8 @@ void GoogleDrive::_listFolderRecursiveImpl(const std::string &folderId,
 std::map<std::string, DriveFileInfo> GoogleDrive::listFolderRecursive(const std::string &folderId)
 {
     std::map<std::string, DriveFileInfo> result;
-    _listTooDeep = false;
+    _listStopped = false;
+    _limits = RemoteListLimits();
     _listFolderRecursiveImpl(folderId, "", result);
     return result;
 }
@@ -967,7 +959,7 @@ bool GoogleDrive::list(const std::string &root, const ExtensionFilter &filter,
 {
     (void)filter; // every file costs the same here, filtered or not
     std::map<std::string, DriveFileInfo> driveFiles = listFolderRecursive(root);
-    if (_fatalError || _listTooDeep)
+    if (_fatalError || _listStopped)
         return false;
 
     for (auto &kv : driveFiles)

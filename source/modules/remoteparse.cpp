@@ -106,15 +106,18 @@ long long parseListedSize(const std::string &text)
     return size;
 }
 
-RemoteFolderVerdict remoteFolderVerdict(const std::string &childRel)
+const char *RemoteListLimits::refuse(const std::string &childRel)
 {
-    if (!isSafeRelativePath(childRel))
-        return REMOTE_FOLDER_SKIP;
     int depth = 0;
     for (char c : childRel)
         if (c == '/')
             depth++;
-    return depth > REMOTE_MAX_DEPTH ? REMOTE_FOLDER_TOO_DEEP : REMOTE_FOLDER_LIST;
+    if (depth > REMOTE_MAX_DEPTH)
+        return "folders nested more than 32 deep";
+    if (_folders >= REMOTE_MAX_FOLDERS)
+        return "more than 4096 folders";
+    _folders++;
+    return NULL;
 }
 
 WebDavMkcolResult webdavMkcolResult(int res, long status)

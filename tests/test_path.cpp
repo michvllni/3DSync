@@ -118,3 +118,9 @@ TEST(path, a_remote_name_is_printed_without_control_characters)
     // UTF-8 is left alone.
     CHECK_STR_EQ(printableName("Pok\xc3\xa9mon"), "Pok\xc3\xa9mon");
 }
+
+TEST(path, server_text_keeps_its_lines_but_no_other_control_characters)
+{
+    CHECK_STR_EQ(printableText("line one\nline two"), "line one\nline two");
+    CHECK_STR_EQ(printableText("<h1>\x1b[2J404</h1>\r\n"), "<h1>?[2J404</h1>?\n");
+}

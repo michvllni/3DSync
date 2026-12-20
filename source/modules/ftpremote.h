@@ -50,6 +50,7 @@ private:
     bool _tlsDropped;
     bool _activeMode;
     bool _fatalError;
+    RemoteListLimits _limits; // reset by each list()
     // Folders an upload could not create or enter, explained once each.
     std::set<std::string> _refusedDirs;
     std::string _lastServerTime;
