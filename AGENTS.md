@@ -94,7 +94,7 @@ buildtools/         devkitPro build scaffolding (git submodule) — do not edit
 
 ## Build
 
-Requires devkitPro with 3DS support (`DEVKITPRO` environment variable set), plus **libsmb2**, which devkitPro does not package. The devcontainer image cross-compiles it into `$DEVKITPRO/portlibs/3ds` (see `docker/3dsync-devcontainer.Dockerfile`, pinned to a commit). To build it by hand:
+Requires devkitPro with 3DS support (`DEVKITPRO` environment variable set), plus **libsmb2**, which devkitPro does not package. The devcontainer image cross-compiles it into `$DEVKITPRO/portlibs/3ds` (see `docker/3dsync-devcontainer.Dockerfile`, pinned to a commit). The image builds on `devkitpro/devkitarm` pinned by digest, in all three `FROM` lines — bump them together, so libsmb2 is built with the toolchain it ships in. It never runs `dkp-pacman`: `pkg.devkitpro.org` bans CI that installs per build (devkitPro/pacman#31) and answered GitHub's runners with 403. The image already carries `3ds-dev`, `3ds-curl`, `3ds-mbedtls` and `3ds-zlib`; a toolchain update, or a portlib it lacks, comes with a newer digest. To build it by hand:
 
 ```bash
 cmake -S libsmb2 -B build -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/3DS.cmake \
