@@ -144,3 +144,13 @@ TEST(path, overlapping_local_folders)
     // A shared prefix is not a parent.
     CHECK(!localFoldersOverlap("/3ds/save", true, "/3ds/saves", true));
 }
+
+// What FAT refuses in a name never reaches the 3DS; a '|' would also read
+// as a manifest scope (#59 review).
+TEST(path, names_fat_refuses_are_unsafe)
+{
+    const char *bad[] = {"/x|/3ds/saves/q.sav", "/a<b", "/a>b", "/a:b", "/a\"b", "/a?b", "/a*b"};
+    for (const char *name : bad)
+        CHECK(!isSafeRelativePath(name));
+    CHECK(isSafeRelativePath("/Game/save (1).sav"));
+}

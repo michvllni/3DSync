@@ -1,6 +1,7 @@
 #include "pathutil.h"
 
 #include <ctype.h>
+#include <string.h>
 
 const char *TEMP_SUFFIX = ".3dstmp";
 const char *BACKUP_SUFFIX = ".3dsbak";
@@ -66,8 +67,10 @@ bool isSafeRelativePath(const std::string &relPath)
             return false;
         start = end + 1;
     }
+    // Nor what FAT refuses in a name: such a file could never be written,
+    // and a '|' would make the name read as a manifest scope (#59 review).
     for (char c : relPath)
-        if (c == '\\' || (unsigned char)c < 0x20 || c == 0x7f)
+        if (c == '\\' || (unsigned char)c < 0x20 || c == 0x7f || strchr("<>:\"|?*", c))
             return false;
     return true;
 }

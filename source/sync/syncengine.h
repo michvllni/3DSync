@@ -34,6 +34,11 @@ struct SyncEntry
     // copy.  0 never compares (an entry built in code); [Sync] CompareUpTo=0
     // sets no limit instead (COMPARE_UP_TO_UNLIMITED).
     long long compareUpTo = 0;
+    // The manifest scope of every remote configured, connected or not.  A
+    // record under a scope outside it belongs to a remote no longer in the
+    // config and never counts as reachable later (#59 B5).  Empty: every
+    // scope counts (an entry built in code).
+    std::set<std::string> configuredScopes;
 };
 
 // ---------------------------------------------------------------------------
@@ -150,6 +155,9 @@ struct Participant
     std::string root;
     std::map<std::string, RemoteFileInfo> files;
     bool listed;
+    // Folded names (asciiLower) this remote lists in two spellings: it takes
+    // no part in those files, the other sides do (#59 S4).
+    std::set<std::string> caseClashes;
 
     Participant(SyncProvider &p, const std::string &label, const std::string &keyPrefix,
                 bool sink = false, bool readOnly = false)

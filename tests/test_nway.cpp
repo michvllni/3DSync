@@ -699,19 +699,56 @@ TEST(nway, a_name_differing_only_in_case_is_the_same_file)
     CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
 }
 
-TEST(nway, two_remote_names_differing_only_in_case_are_left_alone)
+TEST(nway, two_names_differing_only_in_case_leave_only_that_remote_out)
 {
     Fixture f;
-    f.a.setRemote("/Game/A.sav", "upper");
-    f.a.setRemote("/Game/a.sav", "lower");
-    f.b.setRemote("/Game/a.sav", "from b");
+    f.syncedEverywhere("v1");
+    f.local.write(SAVE, "v2 newest", 1700000900);
+    // A hostile or confused A: a second spelling next to the save.
+    f.a.setRemote("/Game/001.SAV", "planted");
     CHECK(f.run());
-    CHECK(!f.local.exists("/Game/a.sav"));
-    CHECK(!f.local.exists("/Game/A.sav"));
-    CHECK_EQ(f.a.files["/Game/A.sav"].content, std::string("upper"));
-    CHECK_EQ(f.a.files["/Game/a.sav"].content, std::string("lower"));
-    CHECK_EQ(f.a.uploaded.size() + f.b.uploaded.size() + f.c.uploaded.size(), (size_t)0);
+    // B and C still get the 3DS's newest; A's two files are left as they are.
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v2 newest"));
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v2 newest"));
+    CHECK_EQ(f.a.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.a.files["/Game/001.SAV"].content, std::string("planted"));
+    CHECK_EQ(f.a.uploaded.size() + f.a.downloaded.size(), (size_t)0);
+    CHECK_EQ(f.local.read(SAVE), std::string("v2 newest"));
     CHECK_EQ(f.summary.problems.size(), (size_t)1);
+    CHECK_EQ(f.ui.conflictsRaised.size(), (size_t)0);
+}
+
+TEST(nway, a_clash_on_one_remote_does_not_stop_a_restore_from_the_others)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.a.setRemote("/Game/001.SAV", "planted");
+    std::string path = f.local.path() + SAVE;
+    CHECK_EQ(remove(path.c_str()), 0);
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v1"));
+}
+
+// A remote taken out of the config never delivers its newest copy: the
+// newest left is restored instead of waiting for ever.
+TEST(nway, a_remote_no_longer_configured_does_not_block_a_restore)
+{
+    Fixture f;
+    f.syncedEverywhere("v1");
+    f.useA = f.useC = false;
+    f.local.write(SAVE, "v2", 1700000900);
+    CHECK(f.run());
+    f.clearCalls();
+
+    // B, the only one with v2, is removed from the config.
+    deleteOnThe3ds(f);
+    f.useA = f.useC = true;
+    f.useB = false;
+    f.entry.configuredScopes.insert(f.a.prefix);
+    f.entry.configuredScopes.insert(f.c.prefix);
+    CHECK(f.run());
+    CHECK_EQ(f.local.read(SAVE), std::string("v1"));
+    CHECK_EQ(f.summary.problems.size(), (size_t)0);
 }
 
 // #59 T1: remotes that fail part way, leave half a file, or have no tags.
@@ -809,4 +846,29 @@ TEST(nway, a_remote_folder_that_cannot_be_made_leaves_that_remote_out)
     CHECK_EQ(f.a.files[SAVE].content, std::string("v1"));
     CHECK_EQ(f.b.uploaded.size(), (size_t)0);
     CHECK_EQ(f.summary.problems.size(), (size_t)1);
+}
+
+// Two spellings of a file the filter leaves out are nobody's problem.
+TEST(nway, a_clash_among_filtered_out_files_is_not_reported)
+{
+    Fixture f;
+    f.entry.filter = ExtensionFilter::parse("sav");
+    f.a.setRemote("/README.txt", "x");
+    f.a.setRemote("/readme.txt", "y");
+    CHECK(f.run());
+    CHECK_EQ(f.summary.problems.size(), (size_t)0);
+}
+
+// Upload only: a clash on one remote leaves only that remote out.
+TEST(nway, a_clash_on_one_backup_does_not_stop_the_others)
+{
+    Fixture f;
+    f.entry.direction = SYNC_UPLOAD_ONLY;
+    f.local.write(SAVE, "v1", 1700000000);
+    f.a.setRemote("/Game/001.SAV", "x");
+    f.a.setRemote("/Game/001.sav", "y");
+    CHECK(f.run());
+    CHECK_EQ(f.b.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.c.files[SAVE].content, std::string("v1"));
+    CHECK_EQ(f.a.uploaded.size(), (size_t)0);
 }

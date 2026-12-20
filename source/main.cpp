@@ -865,6 +865,19 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
         return;
     }
 
+    // Every configured remote's manifest scope, connected or not: a record
+    // under any other belongs to a remote taken out of the config.  The
+    // providers only store their settings until connect().
+    std::set<std::string> scopes;
+    for (auto &config : remotes.remotes)
+    {
+        std::unique_ptr<SyncProvider> probe(makeProvider(reader, config));
+        if (probe)
+            scopes.insert(manifestScope(config, probe->manifestPrefix()));
+    }
+    for (auto &entry : syncEntries)
+        entry.configuredScopes = scopes;
+
     Manifest manifest("/3ds/3DSync/manifest.json");
     manifest.load();
     SyncSummary summary;

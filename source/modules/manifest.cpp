@@ -121,6 +121,7 @@ bool Manifest::load()
     fclose(fp);
 
     _entries.clear();
+    std::vector<std::pair<std::string, ManifestEntry>> loaded;
     _dirty = false;
 
     size_t pos = 0;
@@ -209,16 +210,10 @@ bool Manifest::load()
             _dirty = true; // migrated: worth writing back
         }
 
-        // Written before keys were spelled one way: two spellings of one
-        // file keep the record with the newer generation.
-        std::string canonical = manifestKey(key);
-        if (canonical != key)
-            _dirty = true;
-        auto seen = _entries.find(canonical);
-        if (seen == _entries.end() || seen->second.generation < entry.generation)
-            _entries[canonical] = entry;
+        loaded.push_back(std::make_pair(key, entry));
         pos = objEnd + 1;
     }
+    foldLoadedKeys(loaded);
     debugf("manifest: %d entries from %s\n", (int)_entries.size(), _path.c_str());
     return true;
 }
@@ -301,6 +296,50 @@ std::string manifestKey(const std::string &key)
     if (out.size() > bar + 2 && out[out.size() - 1] == '/')
         out.erase(out.size() - 1);
     return out;
+}
+
+// Keys written before they were spelled one way (manifestKey()).  Two
+// spellings of one file come from a Paths= whose spelling changed: the older
+// one's records are orphans the engine stopped updating.  The 3DS's record
+// with the newer mtime says which spelling is the live one, and every
+// scope keeps its record from that same spelling, so the 3DS's and each
+// remote's records stay one history.  Otherwise the higher generation wins.
+void Manifest::foldLoadedKeys(const std::vector<std::pair<std::string, ManifestEntry>> &loaded)
+{
+    std::map<std::string, std::pair<std::string, time_t>> live; // folded path -> spelling, mtime
+    for (auto &kv : loaded)
+    {
+        size_t bar = kv.first.rfind('|');
+        if (kv.first.compare(0, bar + 1, "local|") != 0)
+            continue;
+        std::string path = kv.first.substr(bar + 1);
+        std::string folded = manifestKey("|" + path);
+        auto it = live.find(folded);
+        if (it == live.end() || it->second.second < kv.second.localMtime)
+            live[folded] = std::make_pair(path, kv.second.localMtime);
+    }
+    std::map<std::string, std::string> chosenPath; // stored key -> spelling it came from
+    for (auto &kv : loaded)
+    {
+        std::string canonical = manifestKey(kv.first);
+        if (canonical != kv.first)
+            _dirty = true;
+        std::string path = kv.first.substr(kv.first.rfind('|') + 1);
+        auto seen = _entries.find(canonical);
+        bool take = seen == _entries.end();
+        if (!take)
+        {
+            auto l = live.find(manifestKey("|" + path));
+            bool mine = l != live.end() && l->second.first == path;
+            bool theirs = l != live.end() && l->second.first == chosenPath[canonical];
+            take = mine != theirs ? mine : seen->second.generation < kv.second.generation;
+        }
+        if (take)
+        {
+            _entries[canonical] = kv.second;
+            chosenPath[canonical] = path;
+        }
+    }
 }
 
 std::vector<std::pair<std::string, ManifestEntry>>

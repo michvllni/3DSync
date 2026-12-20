@@ -19,14 +19,14 @@ struct ManifestEntry
     long long generation;
 };
 
+// A key as the manifest stores it: see manifest.cpp.
+std::string manifestKey(const std::string &key);
+
 // Persists sync state to /3ds/3DSync/manifest.json.
 // Keys are "<provider prefix>|<full local path>", e.g.
 // "drive|/3ds/Checkpoint/saves/Game/001.sav" — see SyncProvider::manifestPrefix().
 // "local|<full local path>" is the 3DS's own copy as of the last sync: its
 // mtime, size and generation, and no tag.
-// A key as the manifest stores it: see manifest.cpp.
-std::string manifestKey(const std::string &key);
-
 class Manifest
 {
 public:
@@ -51,6 +51,7 @@ private:
     std::string _path;
     std::map<std::string, ManifestEntry> _entries;
     void recoverInterruptedSave();
+    void foldLoadedKeys(const std::vector<std::pair<std::string, ManifestEntry>> &loaded);
     bool _dirty;
 };
 

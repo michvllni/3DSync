@@ -510,3 +510,21 @@ TEST(manifest, keys_written_before_are_folded_on_load)
     CHECK(manifest.saveIfChanged()); // rewritten folded
     CHECK(file.readRaw().find("/3DS/") == std::string::npos);
 }
+
+// A Paths= respelled under an older 3DSync left the old spelling's records
+// behind at a higher generation; the live spelling's must win (#59 review).
+TEST(manifest, folding_keeps_the_live_spelling_not_the_higher_generation)
+{
+    ManifestFile file;
+    file.writeRaw("{\n"
+                  "  \"local|/3DS/a.sav\": {\"mtime\": 100, \"size\": 2, \"tag\": \"\", \"id\": \"\", \"gen\": 5},\n"
+                  "  \"drive|/3DS/a.sav\": {\"mtime\": 100, \"size\": 2, \"tag\": \"stale\", \"id\": \"i\", \"gen\": 5},\n"
+                  "  \"local|/3ds/a.sav\": {\"mtime\": 200, \"size\": 2, \"tag\": \"\", \"id\": \"\", \"gen\": 2},\n"
+                  "  \"drive|/3ds/a.sav\": {\"mtime\": 200, \"size\": 2, \"tag\": \"live\", \"id\": \"i\", \"gen\": 2}\n"
+                  "}\n");
+    Manifest manifest(file.path());
+    CHECK(manifest.load());
+    CHECK_EQ((long long)manifest.get("local|/3ds/a.sav").localMtime, 200LL);
+    CHECK_STR_EQ(manifest.get("drive|/3ds/a.sav").remoteTag, "live");
+    CHECK_EQ(manifest.get("drive|/3ds/a.sav").generation, 2LL);
+}
