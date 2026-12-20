@@ -233,6 +233,19 @@ bool smbShouldProbe(long long lastActivity, long long now, bool lastRequestFaile
            now - lastActivity >= SMB_IDLE_PROBE_SECONDS;
 }
 
+TokenFailure classifyTokenFailure(long status, bool cancelled, bool connectionError)
+{
+    if (cancelled)
+        return TOKEN_CANCELLED;
+    if (status == 0)
+        return connectionError ? TOKEN_UNREACHABLE : TOKEN_REPORTED;
+    if (status == 400 || status == 401)
+        return TOKEN_REJECTED;
+    if (status == 429 || (status >= 500 && status < 600))
+        return TOKEN_SERVER;
+    return TOKEN_OTHER;
+}
+
 bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user,
                               const std::string &password, bool loginDenied)
 {
