@@ -113,6 +113,15 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
             return 0;
         }
 
+        // A handshake cut off is retried below like any other; one the
+        // server's TLS version refused would fail the same way every time.
+        if (_curl.tlsVersionRefused(res))
+        {
+            _curl.printTlsVersionHelp(displayName());
+            _fatalError = true;
+            return res;
+        }
+
         switch (res)
         {
         case CURLE_ABORTED_BY_CALLBACK: // see Curl::wasCancelled()

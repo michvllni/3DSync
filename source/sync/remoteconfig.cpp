@@ -294,6 +294,40 @@ RemoteConfigs parseRemotes(const std::map<std::string, std::string> &values,
             }
         }
 
+        std::string minTls = asciiLower(valueOf(values, section, "mintls"));
+        if (!minTls.empty())
+        {
+            int version = minTls == "1.2" ? 12 : minTls == "1.1" ? 11 : minTls == "1.0" ? 10 : 0;
+            if (remote.type == REMOTE_SMB)
+                result.issues.push_back(issue(section, "MinTLS= ignored",
+                                              {"MinTLS= is ignored in", "  [" + section + "]",
+                                               "  SMB does not use TLS."},
+                                              false));
+            else if (minTls == "1.3")
+                result.issues.push_back(issue(section, "MinTLS=1.3 not available",
+                                              {"MinTLS=1.3 is not available yet in",
+                                               "  [" + section + "]",
+                                               "  This build cannot speak TLS 1.3;",
+                                               "  TLS 1.2 is required."},
+                                              false));
+            else if (version == 0)
+                result.issues.push_back(issue(section, "MinTLS= is not known",
+                                              {"MinTLS= is not 1.2, 1.1 or 1.0 in",
+                                               "  [" + section + "]",
+                                               "  TLS 1.2 is required until fixed."},
+                                              false));
+            else if (!ownTls)
+            {
+                if (version != 12)
+                    result.issues.push_back(issue(section, "MinTLS= ignored",
+                                                  {"MinTLS= is ignored in", "  [" + section + "]",
+                                                   "  It always requires TLS 1.2."},
+                                                  false));
+            }
+            else
+                remote.tls.minTls = version;
+        }
+
         if (remote.type == REMOTE_FTP)
         {
             std::string tls = asciiLower(valueOf(values, section, "tls"));

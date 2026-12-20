@@ -147,6 +147,67 @@ TEST(remoteconfig, certificates_are_checked_unless_webdav_or_ftp_opt_out)
     CHECK(!r.issues[0].leftOut);
 }
 
+TEST(remoteconfig, tls_1_2_is_required_unless_webdav_or_ftp_allow_older)
+{
+    Values v = {{"webdav=url", "https://nas/dav/"}, {"webdav=mintls", "1.0"},
+                {"ftp=host", "h"}, {"ftp=mintls", "1.1"},
+                {"smb=server", "nas"}, {"smb=share", "3ds"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    CHECK_EQ(r.remotes.size(), (size_t)3);
+    for (auto &remote : r.remotes)
+        CHECK_EQ(remote.tls.minTls, remote.type == REMOTE_WEBDAV ? 10
+                                    : remote.type == REMOTE_FTP  ? 11
+                                                                 : 12);
+    CHECK(r.issues.empty());
+}
+
+TEST(remoteconfig, mintls_is_ignored_where_it_cannot_apply)
+{
+    Values v = {{"dropbox=refreshtoken", "t"}, {"dropbox=mintls", "1.0"},
+                {"googledrive=refreshtoken", "t"}, {"googledrive=mintls", "1.2"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    for (auto &remote : r.remotes)
+        CHECK_EQ(remote.tls.minTls, 12);
+    // Told only where it would have weakened something.
+    CHECK_EQ(r.issues.size(), (size_t)1);
+    CHECK_STR_EQ(r.issues[0].section, "dropbox");
+    CHECK(!r.issues[0].leftOut);
+}
+
+TEST(remoteconfig, mintls_in_smb_says_smb_has_no_tls)
+{
+    Values v = {{"smb=server", "nas"}, {"smb=share", "3ds"}, {"smb=mintls", "1.0"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    CHECK_EQ(r.remotes.size(), (size_t)1);
+    CHECK_EQ(r.issues.size(), (size_t)1);
+    CHECK(joined(r.issues[0].lines).find("SMB does not use TLS") != std::string::npos);
+}
+
+TEST(remoteconfig, mintls_1_3_is_explained)
+{
+    Values v = {{"webdav=url", "https://nas/dav/"}, {"webdav=mintls", "1.3"}};
+    RemoteConfigs r = parseRemotes(v, ENTRIES);
+    CHECK_EQ(r.remotes[0].tls.minTls, 12);
+    CHECK_EQ(r.issues.size(), (size_t)1);
+    CHECK(joined(r.issues[0].lines).find("TLS 1.3") != std::string::npos);
+}
+
+TEST(remoteconfig, an_unknown_mintls_keeps_1_2)
+{
+    // Not read as the nearest version: "1" or "tls1" must not mean 1.0, and
+    // 1.3 cannot be spoken by the 3DS's TLS library.
+    const char *values[] = {"1", "tls1.0", "1.3", "1,0", "old"};
+    for (const char *value : values)
+    {
+        Values v = {{"webdav=url", "https://nas/dav/"}, {"webdav=mintls", value}};
+        RemoteConfigs r = parseRemotes(v, ENTRIES);
+        CHECK_EQ(r.remotes.size(), (size_t)1);
+        CHECK_EQ(r.remotes[0].tls.minTls, 12);
+        CHECK_EQ(r.issues.size(), (size_t)1);
+        CHECK(!r.issues[0].leftOut);
+    }
+}
+
 TEST(remoteconfig, an_unknown_verifytls_keeps_checking)
 {
     Values v = {{"webdav=url", "https://nas/dav/"}, {"webdav=verifytls", "nope"}};

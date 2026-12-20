@@ -96,9 +96,28 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
             debugf("  stopped by START: %s\n", urlWithoutCredentials(_curl.getURL()).c_str());
             return curlRes;
         }
+        std::string refusedTo;
+        if (_curl.redirectRefused(curlRes, refusedTo))
+        {
+            Curl::printRedirectRefused(displayName(), refusedTo);
+            _fatalError = true;
+            return curlRes;
+        }
+        if (curlRes == CURLE_TOO_MANY_REDIRECTS)
+        {
+            Curl::printTooManyRedirects(displayName());
+            _fatalError = true;
+            return curlRes;
+        }
         if (Curl::isCertificateError(curlRes))
         {
             _curl.printCertificateHelp(displayName().c_str(), curlRes, true);
+            _fatalError = true;
+            return curlRes;
+        }
+        if (_curl.tlsVersionRefused(curlRes))
+        {
+            _curl.printTlsVersionHelp(displayName());
             _fatalError = true;
             return curlRes;
         }
