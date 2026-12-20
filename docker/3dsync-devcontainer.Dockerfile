@@ -1,5 +1,9 @@
+# The mbedTLS this image builds (mbedtls-builder) in place of devkitPro's.
+ARG MBEDTLS_VERSION=2.28.10
+
 # devkitPro's image already carries 3ds-dev and the portlibs 3DSync needs
-# (3ds-curl, 3ds-mbedtls, 3ds-zlib), so nothing here runs dkp-pacman: its
+# (3ds-curl, 3ds-zlib, and 3ds-mbedtls, which mbedtls-builder replaces), so
+# nothing here runs dkp-pacman: its
 # package server bans CI infrastructure that installs per build and asks CI
 # to use these images (devkitPro/pacman#31), and GitHub's runners got 403.
 # Pinned by digest, like libsmb2 and mcp-azahar: a new toolchain comes in
@@ -55,12 +59,12 @@ RUN git clone https://github.com/sahlberg/libsmb2.git /tmp/libsmb2 \
 # 2.28.8: 2.28.10 fixes CVE-2025-27810 (a Finished message built from
 # uninitialised memory after a failed allocation) and is the last 2.28
 # release.  Same 2.28 API and ABI, so the image's libcurl links against it
-# unchanged.  Built the way devkitPro's PKGBUILD builds 2.28.8: its patch (the
-# 3DS entropy source, two #if guards) and its config.  The release tarball
-# and the patch are pinned by SHA-256.
+# unchanged.  Built the way devkitPro's PKGBUILD builds 2.28.8: its patch
+# (the 3DS entropy source, two #if guards), its config and 3dsvars.sh's
+# flags.  The release tarball and the patch are pinned by SHA-256.
 FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 AS mbedtls-builder
 
-ARG MBEDTLS_VERSION=2.28.10
+ARG MBEDTLS_VERSION
 ARG MBEDTLS_SHA256=19e5b81fdac0fe22009b9e2bdcd52d7dcafbf62bc67fc59cf0a76b5b5540d149
 ARG MBEDTLS_PATCH_URL=https://raw.githubusercontent.com/devkitPro/pacman-packages/eb53bd49cb75a713e25f0bd6154209255e15d37c/3ds/mbedtls/mbedtls-2.28.8.patch
 ARG MBEDTLS_PATCH_SHA256=84892ec63ab68804a582364d8c4bd6c8dfd0d697ed175bddcd5b7339cce35563
@@ -92,8 +96,10 @@ RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3
     && ./scripts/config.pl set MBEDTLS_CMAC_C \
     && ./scripts/config.pl unset MBEDTLS_SELF_TEST \
     && ./scripts/config.pl unset MBEDTLS_TIMING_C \
+    && . /opt/devkitpro/3dsvars.sh \
     && cmake -S . -B build \
         -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/3DS.cmake \
+        -DCMAKE_C_FLAGS="$CFLAGS $CPPFLAGS" \
         -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/3ds \
         -DZLIB_ROOT=/opt/devkitpro/portlibs/3ds \
         -DENABLE_ZLIB_SUPPORT=ON \
@@ -140,7 +146,8 @@ RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3
         /opt/devkitpro/portlibs/3ds/lib/libmbed*.a
 COPY --from=mbedtls-builder /staging/opt/devkitpro/portlibs/3ds/ /opt/devkitpro/portlibs/3ds/
 COPY --from=mbedtls-builder /staging/opt/licenses/mbedtls-LICENSE /opt/licenses/mbedtls-LICENSE
-RUN grep -q 'MBEDTLS_VERSION_STRING  *"2.28.10"' /opt/devkitpro/portlibs/3ds/include/mbedtls/version.h
+ARG MBEDTLS_VERSION
+RUN grep -qF "\"${MBEDTLS_VERSION}\"" /opt/devkitpro/portlibs/3ds/include/mbedtls/version.h
 
 COPY --from=mcp-azahar /usr/local/bin/mcp-azahar /usr/local/bin/mcp-azahar
 COPY --from=mcp-azahar /usr/share/doc/mcp-azahar/LICENSE /opt/licenses/mcp-azahar-LICENSE
