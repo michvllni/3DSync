@@ -66,9 +66,10 @@ bool Dropbox::_refreshAccessToken()
         long status = _curl.getStatusCode();
         debugf("token refresh returned %d (HTTP %ld)\n", res, status);
         _fatalError = true;
-        switch (classifyTokenFailure(status, Curl::wasCancelled(res)))
+        switch (classifyTokenFailure(status, Curl::wasCancelled(res), Curl::isConnectionError(res)))
         {
         case TOKEN_CANCELLED:
+        case TOKEN_REPORTED: // a certificate error, say: not the Wi-Fi
             return false;
         case TOKEN_UNREACHABLE:
             // _performWithRetry() has printed the network error; the token
@@ -82,12 +83,26 @@ bool Dropbox::_refreshAccessToken()
             printf("  Try again later.\n");
             return false;
         case TOKEN_REJECTED:
-            printf(CONSOLE_RED "  FATAL: Dropbox token refresh failed." CONSOLE_RESET "\n");
-            printf("  The login has expired or was revoked.\n");
-            printf("  Log in again with the configurator.\n");
+            // A 401 has printed its own FATAL in _performWithRetry().  Of the
+            // 400s only invalid_grant is the login; invalid_client is the
+            // AppKey/AppSecret.
+            if (status == 401 || jsonString(_curl.getResponse(), "error") == "invalid_grant")
+            {
+                if (status != 401)
+                    printf(CONSOLE_RED "  FATAL: Dropbox token refresh failed." CONSOLE_RESET "\n");
+                printf("  The login has expired or was revoked.\n");
+                printf("  Log in again with the configurator.\n");
+            }
+            else
+            {
+                printf(CONSOLE_RED "  FATAL: Dropbox token refresh failed." CONSOLE_RESET "\n");
+                printf("  Check AppKey and AppSecret, or log\n");
+                printf("  in again with the configurator.\n");
+            }
             return false;
         case TOKEN_OTHER:
-            // 403 and the like: _performWithRetry() has said what it was.
+            // 403, or a transfer error after a status: _performWithRetry()
+            // has said what it was.
             printf(CONSOLE_RED "  FATAL: Dropbox token refresh failed." CONSOLE_RESET "\n");
             return false;
         }
@@ -139,12 +154,17 @@ bool Dropbox::validateToken()
         return true;
     // Only an answer that rejects the token is the token's fault; a network
     // error or a server error has been reported by _performWithRetry().
-    TokenFailure why = classifyTokenFailure(_curl.getStatusCode(), Curl::wasCancelled(res));
+    // Only an answer that rejects the token is the token's fault; a network,
+    // certificate or server error has been reported by _performWithRetry(),
+    // and a 401 with its own FATAL there.
+    TokenFailure why = classifyTokenFailure(_curl.getStatusCode(), Curl::wasCancelled(res),
+                                            Curl::isConnectionError(res));
     if (why == TOKEN_UNREACHABLE)
         printf(CONSOLE_RED "  Dropbox could not be reached." CONSOLE_RESET "\n");
     else if (why == TOKEN_REJECTED)
     {
-        printf(CONSOLE_RED "Dropbox token rejected." CONSOLE_RESET "\n");
+        if (_curl.getStatusCode() != 401)
+            printf(CONSOLE_RED "  Dropbox token rejected." CONSOLE_RESET "\n");
         if (_refreshToken.empty())
             printf("  Static tokens expire after ~4 hours. Re-run the\n"
                    "  configurator to get a refresh token instead.\n");

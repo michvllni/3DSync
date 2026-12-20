@@ -176,11 +176,13 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
                     printf("  For an account, check the Password.\n");
                     printf("  For an anonymous login, remove it.\n");
                 }
-                if (_tls != FTP_TLS_NONE && !_tlsDropped)
+                if (_tls == FTP_TLS_REQUIRE && _password.empty())
                 {
                     // Stock vsftpd: "530 Anonymous sessions may not use
                     // encryption".  TLS=try with no Password reconnects
-                    // without it.
+                    // without it.  Not offered under implicit (that would
+                    // move a user off the strictest mode and port 990) nor
+                    // with a Password (try would not fall back then).
                     printf("  Some servers refuse anonymous logins\n");
                     printf("  over TLS: TLS=try with no Password\n");
                     printf("  allows plaintext (the files are then\n");

@@ -233,12 +233,12 @@ bool smbShouldProbe(long long lastActivity, long long now, bool lastRequestFaile
            now - lastActivity >= SMB_IDLE_PROBE_SECONDS;
 }
 
-TokenFailure classifyTokenFailure(long status, bool cancelled)
+TokenFailure classifyTokenFailure(long status, bool cancelled, bool connectionError)
 {
     if (cancelled)
         return TOKEN_CANCELLED;
     if (status == 0)
-        return TOKEN_UNREACHABLE;
+        return connectionError ? TOKEN_UNREACHABLE : TOKEN_REPORTED;
     if (status == 400 || status == 401)
         return TOKEN_REJECTED;
     if (status == 429 || (status >= 500 && status < 600))

@@ -156,18 +156,21 @@ bool isAnonymousFtpUser(const std::string &user);
 // sends an empty PASS, which anonymous servers accept).  Pass the mode currently in effect, so once TLS has been dropped
 // this says no again.
 // Why a token request (refresh or check) failed, for the message: only an
-// answer that rejects the token is the token's fault.  No HTTP status means
-// the server never answered (Wi-Fi, DNS, timeout); a 5xx or 429 that
-// outlasted the retries is the server's; anything else is reported as is.
+// answer that rejects the token is the token's fault.  No HTTP status and a
+// connection error (Curl::isConnectionError) means the server never
+// answered (Wi-Fi, DNS, timeout); no status and any other curl error
+// (certificate, ...) has been explained by the request itself.  A 5xx or
+// 429 that outlasted the retries is the server's.
 enum TokenFailure
 {
     TOKEN_CANCELLED, // START was pressed
     TOKEN_UNREACHABLE,
-    TOKEN_REJECTED,  // 400 (OAuth's invalid_grant) or 401
+    TOKEN_REPORTED,  // said already; add nothing
+    TOKEN_REJECTED,  // 400 or 401: see the response's "error" for which
     TOKEN_SERVER,
     TOKEN_OTHER
 };
-TokenFailure classifyTokenFailure(long status, bool cancelled);
+TokenFailure classifyTokenFailure(long status, bool cancelled, bool connectionError);
 
 bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user,
                               const std::string &password, bool loginDenied);

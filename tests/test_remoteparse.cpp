@@ -822,30 +822,43 @@ TEST(remoteparse, a_brace_in_a_drive_name_keeps_the_rest_of_its_object)
 
 TEST(tokenfailure, no_answer_is_the_network)
 {
-    CHECK_EQ(classifyTokenFailure(0, false), TOKEN_UNREACHABLE);
+    CHECK_EQ(classifyTokenFailure(0, false, true), TOKEN_UNREACHABLE);
 }
 
 TEST(tokenfailure, start_wins)
 {
-    CHECK_EQ(classifyTokenFailure(0, true), TOKEN_CANCELLED);
-    CHECK_EQ(classifyTokenFailure(401, true), TOKEN_CANCELLED);
+    CHECK_EQ(classifyTokenFailure(0, true, false), TOKEN_CANCELLED);
+    CHECK_EQ(classifyTokenFailure(401, true, false), TOKEN_CANCELLED);
 }
 
 TEST(tokenfailure, a_400_or_401_rejects_the_token)
 {
-    CHECK_EQ(classifyTokenFailure(400, false), TOKEN_REJECTED);
-    CHECK_EQ(classifyTokenFailure(401, false), TOKEN_REJECTED);
+    CHECK_EQ(classifyTokenFailure(400, false, false), TOKEN_REJECTED);
+    CHECK_EQ(classifyTokenFailure(401, false, false), TOKEN_REJECTED);
 }
 
 TEST(tokenfailure, server_errors_are_the_server)
 {
-    CHECK_EQ(classifyTokenFailure(429, false), TOKEN_SERVER);
-    CHECK_EQ(classifyTokenFailure(500, false), TOKEN_SERVER);
-    CHECK_EQ(classifyTokenFailure(503, false), TOKEN_SERVER);
+    CHECK_EQ(classifyTokenFailure(429, false, false), TOKEN_SERVER);
+    CHECK_EQ(classifyTokenFailure(500, false, false), TOKEN_SERVER);
+    CHECK_EQ(classifyTokenFailure(503, false, false), TOKEN_SERVER);
 }
 
 TEST(tokenfailure, anything_else_is_other)
 {
-    CHECK_EQ(classifyTokenFailure(403, false), TOKEN_OTHER);
-    CHECK_EQ(classifyTokenFailure(404, false), TOKEN_OTHER);
+    CHECK_EQ(classifyTokenFailure(403, false, false), TOKEN_OTHER);
+    CHECK_EQ(classifyTokenFailure(404, false, false), TOKEN_OTHER);
+}
+
+TEST(tokenfailure, no_answer_without_a_connection_error_was_reported)
+{
+    // A certificate error: its help points at the clock or a proxy, so the
+    // token code must not add "check the Wi-Fi".
+    CHECK_EQ(classifyTokenFailure(0, false, false), TOKEN_REPORTED);
+}
+
+TEST(tokenfailure, a_transfer_error_after_a_status_is_classified_by_the_status)
+{
+    CHECK_EQ(classifyTokenFailure(200, false, true), TOKEN_OTHER);
+    CHECK_EQ(classifyTokenFailure(503, false, true), TOKEN_SERVER);
 }
