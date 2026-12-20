@@ -152,8 +152,8 @@ bool isAnonymousFtpUser(const std::string &user);
 // on a denied login.  A named user never falls back — that would resend a
 // real password in plaintext right after the server turned it down over TLS.
 // Nor does "ftp" or "anonymous" with a Password=: some servers have a real
-// account by that name, and an anonymous login needs none (libcurl sends
-// its own).  Pass the mode currently in effect, so once TLS has been dropped
+// account by that name, and an anonymous login needs none (libcurl then
+// sends an empty PASS, which anonymous servers accept).  Pass the mode currently in effect, so once TLS has been dropped
 // this says no again.
 bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user,
                               const std::string &password, bool loginDenied);
