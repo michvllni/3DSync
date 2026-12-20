@@ -1,8 +1,10 @@
-# The mbedTLS this image builds (mbedtls-builder) in place of devkitPro's.
-ARG MBEDTLS_VERSION=2.28.10
+# The mbedTLS and libcurl this image builds (mbedtls-builder, curl-builder)
+# in place of devkitPro's 2.28.8 and 8.4.0.
+ARG MBEDTLS_VERSION=3.6.8
+ARG CURL_VERSION=8.24.0
 
 # devkitPro's image already carries 3ds-dev and the portlibs 3DSync needs
-# (3ds-curl, 3ds-zlib, and 3ds-mbedtls, which mbedtls-builder replaces), so
+# (3ds-zlib, and 3ds-curl and 3ds-mbedtls, which the builders replace), so
 # nothing here runs dkp-pacman: its
 # package server bans CI infrastructure that installs per build and asks CI
 # to use these images (devkitPro/pacman#31), and GitHub's runners got 403.
@@ -55,21 +57,19 @@ RUN git clone https://github.com/sahlberg/libsmb2.git /tmp/libsmb2 \
     && install -Dm644 /tmp/libsmb2/COPYING /opt/licenses/libsmb2-COPYING \
     && rm -rf /tmp/libsmb2
 
-# mbedTLS, which libcurl uses for TLS, replacing devkitPro's 3ds-mbedtls
-# 2.28.8: 2.28.10 fixes CVE-2025-27810 (a Finished message built from
-# uninitialised memory after a failed allocation) and is the last 2.28
-# release.  Same 2.28 API and ABI, so the image's libcurl links against it
-# unchanged.  Built the way devkitPro's PKGBUILD builds 2.28.8: its patch
-# (the 3DS entropy source, two #if guards), its config and 3dsvars.sh's
-# flags.  The release tarball and the patch are pinned by SHA-256.  Ours,
-# docker/mbedtls-3ds-entropy-check.patch, makes a failing 3DS random source
-# fail the seeding: devkitPro's ignores sslcGenerateRandomData()'s result.
+# mbedTLS 3.6 LTS, which libcurl uses for TLS, replacing devkitPro's
+# 3ds-mbedtls 2.28.8 (end of life; 2.28.10 fixed CVE-2025-27810 but was the
+# last 2.28 release).  3.6 brings TLS 1.3 and drops TLS 1.0/1.1.  Built with
+# devkitPro's 3DS config: the hardware entropy source, no platform entropy,
+# no timing or self-test.  docker/mbedtls-3.6-3ds.patch adds that source
+# (sslcGenerateRandomData()), failing the seeding when it fails, which
+# devkitPro's did not.  MBEDTLS_NET_C is off: libcurl does not use it with
+# 3.2 or later, and its socket code is what devkitPro had to patch.  The
+# release tarball is pinned by SHA-256 (Mbed-TLS's published sum).
 FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 AS mbedtls-builder
 
 ARG MBEDTLS_VERSION
-ARG MBEDTLS_SHA256=19e5b81fdac0fe22009b9e2bdcd52d7dcafbf62bc67fc59cf0a76b5b5540d149
-ARG MBEDTLS_PATCH_URL=https://raw.githubusercontent.com/devkitPro/pacman-packages/eb53bd49cb75a713e25f0bd6154209255e15d37c/3ds/mbedtls/mbedtls-2.28.8.patch
-ARG MBEDTLS_PATCH_SHA256=84892ec63ab68804a582364d8c4bd6c8dfd0d697ed175bddcd5b7339cce35563
+ARG MBEDTLS_SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
@@ -78,10 +78,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     patch \
-    perl \
+    python3 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY docker/mbedtls-3ds-entropy-check.patch /tmp/mbedtls-3ds-entropy-check.patch
+COPY docker/mbedtls-3.6-3ds.patch /tmp/mbedtls-3ds.patch
 
 # 3DS.cmake puts portlibs/3ds/include before the source tree: devkitPro's
 # 2.28.8 headers would be compiled instead of these.
@@ -89,31 +89,88 @@ RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3
         /opt/devkitpro/portlibs/3ds/lib/libmbed*.a \
     && cd /tmp \
     && curl -fsSL -o mbedtls.tar.bz2 "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION}/mbedtls-${MBEDTLS_VERSION}.tar.bz2" \
-    && curl -fsSL -o mbedtls-3ds.patch "${MBEDTLS_PATCH_URL}" \
     && echo "${MBEDTLS_SHA256}  mbedtls.tar.bz2" | sha256sum -c - \
-    && echo "${MBEDTLS_PATCH_SHA256}  mbedtls-3ds.patch" | sha256sum -c - \
     && tar xjf mbedtls.tar.bz2 \
     && cd "mbedtls-${MBEDTLS_VERSION}" \
     && patch -Np1 -i /tmp/mbedtls-3ds.patch \
-    && patch -Np1 -i /tmp/mbedtls-3ds-entropy-check.patch \
-    && ./scripts/config.pl set MBEDTLS_ENTROPY_HARDWARE_ALT \
-    && ./scripts/config.pl set MBEDTLS_NO_PLATFORM_ENTROPY \
-    && ./scripts/config.pl set MBEDTLS_CMAC_C \
-    && ./scripts/config.pl unset MBEDTLS_SELF_TEST \
-    && ./scripts/config.pl unset MBEDTLS_TIMING_C \
+    && python3 scripts/config.py set MBEDTLS_ENTROPY_HARDWARE_ALT \
+    && python3 scripts/config.py set MBEDTLS_NO_PLATFORM_ENTROPY \
+    && python3 scripts/config.py unset MBEDTLS_NET_C \
+    && python3 scripts/config.py unset MBEDTLS_TIMING_C \
+    && python3 scripts/config.py unset MBEDTLS_SELF_TEST \
     && . /opt/devkitpro/3dsvars.sh \
     && cmake -S . -B build \
         -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/3DS.cmake \
         -DCMAKE_C_FLAGS="$CFLAGS $CPPFLAGS" \
         -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/portlibs/3ds \
-        -DZLIB_ROOT=/opt/devkitpro/portlibs/3ds \
-        -DENABLE_ZLIB_SUPPORT=ON \
         -DENABLE_TESTING=OFF \
         -DENABLE_PROGRAMS=OFF \
     && cmake --build build -j$(nproc) \
     && DESTDIR=/staging cmake --install build \
     && install -Dm644 LICENSE /staging/opt/licenses/mbedtls-LICENSE \
     && rm -rf /tmp/mbedtls*
+
+# libcurl, replacing devkitPro's 3ds-curl 8.4.0, built against the mbedTLS
+# above the way devkitPro's PKGBUILD builds 8.4.0: its configure options and
+# its patch, ported (docker/curl-3ds.patch: no TCP keepalive, no SO_ERROR
+# check, socu's 8-byte ai_addrlen; and no FD_CLOEXEC, which socu refuses).  Current libcurl sends a TLS
+# close_notify itself, which 8.4 never did.  The tarball is pinned by
+# SHA-256, taken from the release whose GPG signature (Daniel Stenberg,
+# 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2) was checked.
+FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 AS curl-builder
+
+ARG CURL_VERSION
+ARG CURL_SHA256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    xz-utils \
+    curl \
+    ca-certificates \
+    patch \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY docker/curl-3ds.patch /tmp/curl-3ds.patch
+RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3ds/include/psa \
+        /opt/devkitpro/portlibs/3ds/lib/libmbed*.a \
+        /opt/devkitpro/portlibs/3ds/include/curl /opt/devkitpro/portlibs/3ds/lib/libcurl.*
+COPY --from=mbedtls-builder /staging/opt/devkitpro/portlibs/3ds/ /opt/devkitpro/portlibs/3ds/
+
+RUN cd /tmp \
+    && curl -fsSL -o curl.tar.xz "https://curl.se/download/curl-${CURL_VERSION}.tar.xz" \
+    && echo "${CURL_SHA256}  curl.tar.xz" | sha256sum -c - \
+    && tar xJf curl.tar.xz \
+    && cd "curl-${CURL_VERSION}" \
+    && patch -Np1 -i /tmp/curl-3ds.patch \
+    && . /opt/devkitpro/3dsvars.sh \
+    && ./configure CFLAGS="${CFLAGS}" CPPFLAGS="${CPPFLAGS}" \
+        LDFLAGS="${LDFLAGS} -specs=3dsx.specs" \
+        LIBS="-lmbedtls -lmbedx509 -lmbedcrypto -lctru" \
+        --prefix=/opt/devkitpro/portlibs/3ds \
+        --host=arm-none-eabi \
+        --disable-shared \
+        --enable-static \
+        --disable-ipv6 \
+        --disable-unix-sockets \
+        --disable-threaded-resolver \
+        --disable-manual \
+        --disable-docs \
+        --disable-socketpair \
+        --with-mbedtls=/opt/devkitpro/portlibs/3ds \
+        --with-zlib=/opt/devkitpro/portlibs/3ds \
+        --without-libpsl \
+        --without-brotli \
+        --without-zstd \
+        --without-libidn2 \
+        --without-nghttp2 \
+        --with-ca-bundle=sdmc:/config/ssl/cacert.pem \
+    && make -C lib -j$(nproc) \
+    && make DESTDIR=/staging -C lib install \
+    && make DESTDIR=/staging -C include install \
+    && make DESTDIR=/staging install-binSCRIPTS install-pkgconfigDATA \
+    && install -Dm644 COPYING /staging/opt/licenses/curl-COPYING \
+    && rm -rf /tmp/curl*
 
 # mcp-azahar drives the Azahar emulator over its RPC port.  Only its CLI is
 # taken (a static Go binary): Azahar itself needs a newer glibc than this
@@ -144,15 +201,20 @@ COPY --from=smb2-builder /opt/devkitpro/portlibs/3ds/include/smb2 /opt/devkitpro
 COPY --from=smb2-builder /opt/devkitpro/portlibs/3ds/lib/libsmb2.a /opt/devkitpro/portlibs/3ds/lib/libsmb2.a
 COPY --from=smb2-builder /opt/licenses/libsmb2-COPYING /opt/licenses/libsmb2-COPYING
 
-# mbedTLS 2.28.10 over devkitPro's 2.28.8: headers and the three libraries.
-# dkp-pacman still lists 3ds-mbedtls 2.28.8; MBEDTLS_VERSION_STRING in
-# mbedtls/version.h is what was built.
+# mbedTLS 3.6 and libcurl over devkitPro's 2.28.8 and 8.4.0: headers, the
+# libraries, libcurl's curl-config and .pc.  dkp-pacman still lists the old
+# versions; the headers say what was built, and this checks it.
 RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3ds/include/psa \
-        /opt/devkitpro/portlibs/3ds/lib/libmbed*.a
+        /opt/devkitpro/portlibs/3ds/lib/libmbed*.a \
+        /opt/devkitpro/portlibs/3ds/include/curl /opt/devkitpro/portlibs/3ds/lib/libcurl.*
 COPY --from=mbedtls-builder /staging/opt/devkitpro/portlibs/3ds/ /opt/devkitpro/portlibs/3ds/
 COPY --from=mbedtls-builder /staging/opt/licenses/mbedtls-LICENSE /opt/licenses/mbedtls-LICENSE
+COPY --from=curl-builder /staging/opt/devkitpro/portlibs/3ds/ /opt/devkitpro/portlibs/3ds/
+COPY --from=curl-builder /staging/opt/licenses/curl-COPYING /opt/licenses/curl-COPYING
 ARG MBEDTLS_VERSION
-RUN grep -qF "\"${MBEDTLS_VERSION}\"" /opt/devkitpro/portlibs/3ds/include/mbedtls/version.h
+ARG CURL_VERSION
+RUN grep -qF "\"${MBEDTLS_VERSION}\"" /opt/devkitpro/portlibs/3ds/include/mbedtls/build_info.h \
+    && grep -qF "\"${CURL_VERSION}\"" /opt/devkitpro/portlibs/3ds/include/curl/curlver.h
 
 COPY --from=mcp-azahar /usr/local/bin/mcp-azahar /usr/local/bin/mcp-azahar
 COPY --from=mcp-azahar /usr/share/doc/mcp-azahar/LICENSE /opt/licenses/mcp-azahar-LICENSE

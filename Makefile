@@ -26,15 +26,12 @@ EXTRA_OUTPUT_FILES :=
 BUILD_FLAGS := -Wno-format-truncation -DINI_MAX_LINE=16384 -DINI_USE_STACK=0 \
 	-DINI_INITIAL_ALLOC=16384
 
-# Link-time hooks into libcurl's mbedTLS teardown so TLS connections end with
-# a close_notify, which libcurl 8.4 never sends and vsftpd requires of a TLS
-# upload; see source/utils/tlsclose.cpp.  The build passes CXX_FLAGS to the
-# link step as well, which is the only way buildtools/make_base offers to add
-# a linker option; the compiler ignores -Wl, when it only compiles.
 # getsockopt is wrapped for SO_ERROR, which libctru passes through in the
-# console's own numbering; see source/utils/sockopt.cpp.
-BUILD_FLAGS_CXX := -Wl,--wrap=mbedtls_ssl_setup -Wl,--wrap=mbedtls_ssl_config_free \
-                   -Wl,--wrap=getsockopt
+# console's own numbering; see source/utils/sockopt.cpp.  The build passes
+# CXX_FLAGS to the link step as well, which is the only way
+# buildtools/make_base offers to add a linker option; the compiler ignores
+# -Wl, when it only compiles.
+BUILD_FLAGS_CXX := -Wl,--wrap=getsockopt
 
 # The version comes from source/version.h, not from `git describe`: the number
 # on screen has to be a property of the source, so a shallow clone or a tarball

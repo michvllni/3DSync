@@ -8,9 +8,9 @@
 #include <mbedtls/sha256.h>
 #include <mbedtls/version.h>
 
-// devkitPro ships mbedtls 2.28, where the int-returning SHA-256 calls carry a
-// _ret suffix; 3.x dropped the suffix.  The host tests may build against
-// either.
+// The image builds mbedTLS 3.6 for the 3DS; in 2.28 the int-returning
+// SHA-256 calls carry a _ret suffix, which 3.x dropped.  The host tests may
+// build against a host mbedTLS of either.
 #if MBEDTLS_VERSION_MAJOR >= 3
 #define mbedtls_sha256_starts_ret mbedtls_sha256_starts
 #define mbedtls_sha256_update_ret mbedtls_sha256_update

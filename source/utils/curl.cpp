@@ -174,8 +174,10 @@ static const mbedtls_x509_crt *ownCaChain(TlsCheckState *st)
 
 // mbedTLS calls this for each certificate of the chain it built, from the
 // top down to the server's own (depth 0), with the problems found in it.
-// Clearing them accepts the certificate; libcurl reads the sum afterwards
-// (it sets MBEDTLS_SSL_VERIFY_OPTIONAL and checks the result itself).
+// Clearing them accepts the certificate; any left set fail the handshake
+// (libcurl sets MBEDTLS_SSL_VERIFY_REQUIRED), as curl 60.  This replaces
+// libcurl's own callback, which only clears the flags of a disabled check:
+// it is installed only while checking is on (_applyDefaults()).
 static int _verifyCertificate(void *userdata, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 {
     TlsCheckState *st = (TlsCheckState *)userdata;
@@ -191,13 +193,14 @@ static int _verifyCertificate(void *userdata, mbedtls_x509_crt *crt, int depth, 
     }
 
     unsigned char key[32], cert[32];
-    mbedtls_sha256_ret(crt->pk_raw.p, crt->pk_raw.len, key, 0);
-    mbedtls_sha256_ret(crt->raw.p, crt->raw.len, cert, 0);
+    mbedtls_sha256(crt->pk_raw.p, crt->pk_raw.len, key, 0);
+    mbedtls_sha256(crt->raw.p, crt->raw.len, cert, 0);
     st->presentedKey.assign((const char *)key, sizeof(key));
     // A home CA's certificate for a server reached by its address lists the
-    // address as an iPAddress, which mbedTLS 2.28 never compares: without
-    // this CACert= could not work for a NAS at 192.168.x.x.  Only with
-    // CACert=, so the public roots are checked exactly as before.
+    // address as an iPAddress, which mbedTLS 2.28 never compared (3.6 does;
+    // this stays as a fallback): without it CACert= could not work for a NAS
+    // at 192.168.x.x.  Only with CACert=, so the public roots are checked
+    // exactly as before.
     if (!pinned && !st->trust.caCerts.empty() && (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) &&
         certificateListsIp(std::string((const char *)crt->raw.p, crt->raw.len), st->host))
     {
@@ -266,13 +269,19 @@ bool Curl::wasCancelled(int curlCode)
 
 bool Curl::tlsVersionRefused(int curlCode) const
 {
-    // MBEDTLS_ERR_SSL_BAD_HS_PROTOCOL_VERSION, as mbedtls_strerror() words it
-    // and libcurl's mbedTLS backend copies it into the error buffer.
-    // The code as well as the words: mbedTLS 3.x words and numbers it
-    // differently (MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION) — recheck on that move.
+    // MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION, as mbedtls_strerror() words it
+    // and libcurl's mbedTLS backend copies it into the error buffer: the
+    // code as well as the words.  mbedTLS 3.6 offers 1.2 and 1.3 in the
+    // supported_versions extension, and a server without either (OpenSSL
+    // with only 1.0, or only 1.2 against MinTLS=1.3) answers with an alert
+    // instead: MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE.  mbedTLS does not say
+    // which alert, but one during the handshake is never a network hiccup
+    // worth three attempts; the help names the likely cause.
     return curlCode == CURLE_SSL_CONNECT_ERROR &&
            (strstr(_errorBuffer, "-0x6E80") != NULL ||
-            strstr(_errorBuffer, "not within min/max boundaries") != NULL);
+            strstr(_errorBuffer, "not within min/max boundaries") != NULL ||
+            strstr(_errorBuffer, "-0x7780") != NULL ||
+            strstr(_errorBuffer, "fatal alert message was received") != NULL);
 }
 
 bool Curl::redirectRefused(int curlCode, std::string &to) const
@@ -446,16 +455,12 @@ void Curl::_applyDefaults()
     // at most; no server 3DSync talks to needs more.
     curl_easy_setopt(_curl, CURLOPT_MAXREDIRS, 5L);
     _applyRedirectProtocols();
-    // TLS 1.2 at least, unless MinTLS= on a WebDAV or FTP remote allows an
-    // older one for a server that offers nothing newer.  mbedTLS 2.28 is
-    // built with 1.0 and 1.1, and libcurl would take them.
-    // Mapped exactly: any value but 10 or 11, a TlsTrust built some other
-    // way included, means 1.2, never the weakest.
-    long sslVersion = _tls->trust.minTls == 10   ? CURL_SSLVERSION_TLSv1_0
-                      : _tls->trust.minTls == 11 ? CURL_SSLVERSION_TLSv1_1
-                                                 : CURL_SSLVERSION_TLSv1_2;
-    // A libcurl that refuses the option would fall back to its own minimum,
-    // TLS 1.0 with mbedTLS 2.x: perform() then refuses to send anything.
+    // TLS 1.2 at least, or 1.3 where MinTLS=1.3 asks for it (WebDAV, FTP).
+    // mbedTLS 3.6 has nothing older.  Mapped exactly: any value but 13, a
+    // TlsTrust built some other way included, means 1.2.
+    long sslVersion = _tls->trust.minTls == 13 ? CURL_SSLVERSION_TLSv1_3 : CURL_SSLVERSION_TLSv1_2;
+    // A libcurl that refuses the option would fall back to its own minimum:
+    // perform() then refuses to send anything.
     _optionRefused = curl_easy_setopt(_curl, CURLOPT_SSLVERSION, sslVersion) != CURLE_OK;
     if (_optionRefused)
         debugf("TLS: CURLOPT_SSLVERSION refused; no request will be sent\n");
@@ -939,18 +944,16 @@ int Curl::_trace_callback(CURL *handle, curl_infotype type, char *data,
 
 void Curl::printTlsVersionHelp(const std::string &remoteName) const
 {
-    int min = _tls->trust.minTls == 10 ? 10 : _tls->trust.minTls == 11 ? 11 : 12;
-    if (min == 10)
+    printf(CONSOLE_RED "  FATAL: %s refused the TLS handshake," CONSOLE_RESET "\n",
+           remoteName.c_str());
+    printf(CONSOLE_RED "  or something on the network interferes." CONSOLE_RESET "\n");
+    if (_tls->trust.minTls == 13)
     {
-        printf(CONSOLE_RED "  FATAL: %s offers no TLS version" CONSOLE_RESET "\n", remoteName.c_str());
-        printf(CONSOLE_RED "  3DSync can use." CONSOLE_RESET "\n");
+        printf("  It may not offer TLS 1.3: remove\n");
+        printf("  MinTLS=1.3 from its section to allow 1.2.\n");
         return;
     }
-    printf(CONSOLE_RED "  FATAL: %s offers no TLS 1.%d," CONSOLE_RESET "\n", remoteName.c_str(),
-           min - 10);
-    printf(CONSOLE_RED "  or something on the network interferes." CONSOLE_RESET "\n");
-    printf("  An old server that cannot be updated\n");
-    printf("  can be allowed with MinTLS=1.%d%s\n", min - 11,
-           min == 12 ? " (or 1.0)" : "");
-    printf("  in its section (no longer considered safe).\n");
+    printf("  It probably offers only TLS 1.0 or 1.1,\n");
+    printf("  which 3DSync cannot use (no longer safe):\n");
+    printf("  the server needs an update.\n");
 }

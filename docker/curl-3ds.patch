@@ -1,0 +1,65 @@
+devkitPro's 3ds-curl patch (3ds/curl/curl-8.4.0.patch in devkitPro/pacman-packages),
+ported to the libcurl the image builds (curl-builder in
+3dsync-devcontainer.Dockerfile), plus one change newer libcurl needs: no
+FD_CLOEXEC on sockets, which socu refuses (every connect failed).
+
+--- a/lib/cf-socket.c
++++ b/lib/cf-socket.c
+@@ -198,6 +198,12 @@
+                          struct Curl_easy *data,
+                          curl_socket_t sockfd)
+ {
++#ifdef __3DS__
++  /* devkitPro's 3ds-curl: socu has no TCP keepalive options. */
++  (void)cf;
++  (void)data;
++  (void)sockfd;
++#else
+   int optval = data->set.tcp_keepalive ? 1 : 0;
+ 
+   /* only set IDLE and INTVL if setting KEEPALIVE is successful */
+@@ -346,6 +352,7 @@
+ #endif
+ #endif /* USE_WINSOCK */
+   }
++#endif /* __3DS__ */
+ }
+ 
+ /**
+@@ -490,7 +497,8 @@
+   }
+ #endif /* USE_SO_NOSIGPIPE */
+ 
+-#if defined(HAVE_FCNTL) && !defined(SOCK_CLOEXEC)
++/* Not on the 3DS: no exec() to protect from, and socu refuses F_SETFD. */
++#if defined(HAVE_FCNTL) && !defined(SOCK_CLOEXEC) && !defined(__3DS__)
+   if(fcntl(*sockfd, F_SETFD, FD_CLOEXEC) < 0) {
+     failf(data, "fcntl set CLOEXEC: %s",
+           curlx_strerror(SOCKERRNO, errbuf, sizeof(errbuf)));
+@@ -950,7 +958,12 @@
+ static bool verifyconnect(curl_socket_t sockfd, int *psockerr)
+ {
+   bool rc = TRUE;
+-#ifdef SO_ERROR
++#ifdef __3DS__
++  /* devkitPro's 3ds-curl: socu's getsockopt(SO_ERROR) does not report a
++     connect's result; a failed connect shows up on the first send/recv. */
++  (void)sockfd;
++  (void)psockerr;
++#elif defined(SO_ERROR)
+   int sockerr = 0;
+   curl_socklen_t errSize = sizeof(sockerr);
+ 
+--- a/lib/curl_addrinfo.c
++++ b/lib/curl_addrinfo.c
+@@ -148,8 +148,10 @@
+       continue;
+ 
+     /* ignore elements with bogus address size */
++#ifndef __3DS__ /* devkitPro's 3ds-curl: socu returns ai_addrlen = 8 */
+     if((size_t)ai->ai_addrlen < ss_size)
+       continue;
++#endif
+ 
+     ca = curlx_malloc(sizeof(struct Curl_addrinfo) + ss_size + namelen);
+     if(!ca) {

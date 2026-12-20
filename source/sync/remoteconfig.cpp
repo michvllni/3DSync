@@ -299,22 +299,23 @@ RemoteConfigs parseRemotes(const std::map<std::string, std::string> &values,
         std::string minTls = asciiLower(valueOf(values, section, "mintls"));
         if (!minTls.empty())
         {
-            int version = minTls == "1.2" ? 12 : minTls == "1.1" ? 11 : minTls == "1.0" ? 10 : 0;
+            int version = minTls == "1.2" ? 12 : minTls == "1.3" ? 13 : 0;
             if (remote.type == REMOTE_SMB)
                 result.issues.push_back(issue(section, "MinTLS= ignored",
                                               {"MinTLS= is ignored in", "  [" + section + "]",
                                                "  SMB does not use TLS."},
                                               false));
-            else if (minTls == "1.3")
-                result.issues.push_back(issue(section, "MinTLS=1.3 not available",
-                                              {"MinTLS=1.3 is not available yet in",
-                                               "  [" + section + "]",
-                                               "  This build cannot speak TLS 1.3;",
-                                               "  TLS 1.2 is required."},
+            else if (minTls == "1.1" || minTls == "1.0")
+                // 0.9.2 allowed them for an old NAS; mbedTLS 3.6 has neither.
+                result.issues.push_back(issue(section, "MinTLS=" + minTls + " not available",
+                                              {"MinTLS=" + minTls + " is no longer possible",
+                                               "  in [" + section + "]: 3DSync speaks",
+                                               "  TLS 1.2 and 1.3 only. A server",
+                                               "  without TLS 1.2 needs an update."},
                                               false));
             else if (version == 0)
                 result.issues.push_back(issue(section, "MinTLS= is not known",
-                                              {"MinTLS= is not 1.2, 1.1 or 1.0 in",
+                                              {"MinTLS= is not 1.2 or 1.3 in",
                                                "  [" + section + "]",
                                                "  TLS 1.2 is required until fixed."},
                                               false));

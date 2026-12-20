@@ -30,9 +30,8 @@ struct TlsTrust
     std::vector<std::string> pinnedKeys;
     // DER certificates that replace the public roots for this remote.
     std::vector<std::string> caCerts;
-    // The oldest TLS version accepted: 12 for 1.2 (the default), 11 or 10.
-    // Older only for MinTLS= on a WebDAV or FTP remote (an old NAS).  1.3 is
-    // not offered: mbedTLS 2.28 cannot speak it.
+    // The oldest TLS version accepted: 12 for 1.2 (the default) or 13 for
+    // MinTLS=1.3 on a WebDAV or FTP remote.  mbedTLS 3.6 has nothing older.
     int minTls = 12;
 };
 
@@ -53,9 +52,10 @@ bool parseCaCerts(const std::string &value, std::vector<std::string> &out);
 std::string urlHost(const std::string &url);
 
 // Whether a DER certificate lists this dotted IPv4 address among its subject
-// alternative names.  mbedTLS 2.28 only matches the host against DNS names,
+// alternative names.  mbedTLS 2.28 only matched the host against DNS names,
 // so a certificate made for a server reached by its address, which lists it
-// as an iPAddress entry, fails the name check without this.  False for a
+// as an iPAddress entry, failed the name check without this; 3.6 compares
+// iPAddress entries itself, and this stays as a fallback.  False for a
 // host that is no IPv4 address (the 3DS has no IPv6) or a certificate it
 // cannot read.
 bool certificateListsIp(const std::string &der, const std::string &host);

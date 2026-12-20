@@ -1,0 +1,54 @@
+mbedTLS 3.6 for the 3DS (mbedtls-builder in 3dsync-devcontainer.Dockerfile): the
+hardware entropy source devkitPro's 3ds-mbedtls patch adds, plus the check
+that a failed sslcGenerateRandomData() fails the seeding, and a millisecond
+clock (mbedtls_ms_time, which 3.x needs and has only for Unix and Windows).
+devkitPro's other changes (net_sockets.c) are not needed: MBEDTLS_NET_C is switched off, since
+libcurl does not use it with mbedTLS 3.2 or later.
+
+--- a/library/entropy.c
++++ b/library/entropy.c
+@@ -59,6 +59,27 @@
+ #endif /* MBEDTLS_NO_DEFAULT_ENTROPY_SOURCES */
+ }
+ 
++#ifdef __3DS__
++#include <3ds.h>
++/* The 3DS's hardware random source (MBEDTLS_ENTROPY_HARDWARE_ALT), as in
++ * devkitPro's 3ds-mbedtls.  A failed SSL service (sslcInit) must fail the
++ * seeding, not hand the DRBG an uninitialised buffer as entropy. */
++int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen)
++{
++    (void) data;
++    if (R_FAILED(sslcGenerateRandomData(output, len))) {
++        if (olen) {
++            *olen = 0;
++        }
++        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
++    }
++    if (olen) {
++        *olen = len;
++    }
++    return 0;
++}
++#endif
++
+ void mbedtls_entropy_free(mbedtls_entropy_context *ctx)
+ {
+     if (ctx == NULL) {
+--- a/library/platform_util.c
++++ b/library/platform_util.c
+@@ -252,6 +252,14 @@
+                   ((mbedtls_ms_time_t) (ct.dwHighDateTime) << 32LL))/10000;
+     return current_ms;
+ }
++#elif defined(__3DS__)
++#include <3ds.h>
++/* libctru's millisecond clock (since 1900); mbedTLS only takes differences
++ * (TLS 1.3 ticket ages, session cache timeouts). */
++mbedtls_ms_time_t mbedtls_ms_time(void)
++{
++    return (mbedtls_ms_time_t) osGetTime();
++}
+ #else
+ #error "No mbedtls_ms_time available"
+ #endif
