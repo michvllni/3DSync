@@ -114,7 +114,7 @@ private:
     std::string _checkChosenFolder(const std::string &remoteName, const std::string &folderId);
     bool        _fatalError;
     ConnectionFailures _connectionFailures; // see remoteparse.h
-    bool        _listStopped; // a limit stopped _listFolderRecursiveImpl
+    bool        _listStopped; // a limit or a failed page stopped the listing
     RemoteListLimits _limits;  // reset by each listFolderRecursive()
     // Find or create a single folder segment; returns folder ID or "".
     std::string _findOrCreateFolder(const std::string &name, const std::string &parentId);

@@ -10,6 +10,7 @@
 #include <3ds.h>
 #include <errno.h>
 #include <stdio.h>
+#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -425,7 +426,9 @@ int GoogleDrive::_performWithRetry()
         int curlRes = _curl.perform();
         long status = _curl.getStatusCode();
         // Any answer from the server: it is still there (ConnectionFailures).
-        if (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes))
+        // A status counts even with a transport error: a server that sends
+        // 413 and closes during a PUT answered.
+        if (status != 0 || (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes)))
             _connectionFailures.answered();
 
         if (Curl::wasCancelled(curlRes))
@@ -451,7 +454,8 @@ int GoogleDrive::_performWithRetry()
                 svcSleepThread(2000000000LL); // 2 s back-off
                 continue;
             }
-            _countConnectionFailure(curlRes);
+            if (status == 0)
+                _countConnectionFailure(curlRes);
             return curlRes;
         }
 
@@ -533,7 +537,7 @@ int GoogleDrive::_performWithRetry()
 
 void GoogleDrive::_countConnectionFailure(int curlRes)
 {
-    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp())
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp((long long)time(NULL)))
         return;
     printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
            displayName().c_str());
@@ -610,11 +614,13 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
         if (res != 0)
         {
             printf("Drive list failed for folder %s\n", folderId.c_str());
-            // Breaking here returns the pages that did arrive as if the listing
-            // were complete, so the engine may treat missing remote files as
-            // local-only and upload over them.
+            // A listing with a page or a folder missing must not pass for the
+            // whole: its files would look absent on Drive, and be uploaded as
+            // same-named duplicates over a version nobody compared.  list()
+            // fails, and the engine leaves Drive out of this path.
             debugf("listing folder %s stopped after %d file(s) with %d\n",
                    folderId.c_str(), (int)result.size(), res);
+            _listStopped = true;
             break;
         }
 
@@ -664,6 +670,8 @@ void GoogleDrive::_listFolderRecursiveImpl(const std::string &folderId,
                                            std::map<std::string, DriveFileInfo> &result)
 {
     auto items = _listFolderContents(folderId);
+    if (_listStopped)
+        return; // a page failed: what did arrive is not the folder
     for (auto &item : items)
     {
         std::string rel = prefix + "/" + item.name;

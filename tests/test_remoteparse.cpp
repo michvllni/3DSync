@@ -570,35 +570,55 @@ TEST(webdavstatus, expected_matches)
 // A remote that cannot be reached any more (#83)
 // ---------------------------------------------------------------------------
 
-TEST(connfail, two_requests_in_a_row_give_up)
+TEST(connfail, two_slow_requests_in_a_row_give_up)
 {
+    // A dead server: each request waits out the connect timeout.
     ConnectionFailures f;
-    CHECK(!f.gaveUp());
-    CHECK(f.gaveUp());
+    CHECK(!f.gaveUp(1000));
+    CHECK(f.gaveUp(1000 + 150));
     CHECK_EQ(f.count(), REMOTE_UNREACHABLE_AFTER);
+}
+
+TEST(connfail, a_short_outage_of_fast_failures_is_waited_out)
+{
+    // No route while the 3DS re-associates: each request fails in ~4 s.
+    // Not given up on before REMOTE_UNREACHABLE_SECONDS have passed.
+    ConnectionFailures f;
+    CHECK(!f.gaveUp(1000));
+    CHECK(!f.gaveUp(1004));
+    CHECK(!f.gaveUp(1008));
+    CHECK(!f.gaveUp(1000 + REMOTE_UNREACHABLE_SECONDS - 1));
+    CHECK(f.gaveUp(1000 + REMOTE_UNREACHABLE_SECONDS));
 }
 
 TEST(connfail, a_brief_drop_keeps_the_remote)
 {
-    // One file fails on a Wi-Fi hiccup, the next one works: the remote stays.
+    // One file fails on a Wi-Fi hiccup, the next one works: the remote stays,
+    // however much time passes between them.
     ConnectionFailures f;
     for (int i = 0; i < 10; i++)
     {
-        CHECK(!f.gaveUp());
+        CHECK(!f.gaveUp(1000 + i * 200));
         f.answered();
         CHECK_EQ(f.count(), 0);
     }
 }
 
-TEST(connfail, any_answer_resets)
+TEST(connfail, any_answer_resets_the_clock_too)
 {
-    // An answer that refused something (a 404, a 550) still came from the
-    // server; only failures in a row count.
     ConnectionFailures f;
-    CHECK(!f.gaveUp());
+    CHECK(!f.gaveUp(1000));
     f.answered();
-    CHECK(!f.gaveUp());
-    CHECK(f.gaveUp());
+    CHECK(!f.gaveUp(2000)); // counts from 2000 now, not 1000
+    CHECK(!f.gaveUp(2010));
+    CHECK(f.gaveUp(2000 + REMOTE_UNREACHABLE_SECONDS));
+}
+
+TEST(connfail, a_clock_set_back_counts_as_time_passed)
+{
+    ConnectionFailures f;
+    CHECK(!f.gaveUp(5000));
+    CHECK(f.gaveUp(100));
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 #include "dropbox.h"
 
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -155,7 +156,9 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
         int curlRes = _curl.perform();
         long status = _curl.getStatusCode();
         // Any answer from the server: it is still there (ConnectionFailures).
-        if (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes))
+        // A status counts even with a transport error: a server that sends
+        // 413 and closes during a PUT answered.
+        if (status != 0 || (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes)))
             _connectionFailures.answered();
 
         std::string date = _curl.getResponseHeader("Date");
@@ -185,7 +188,8 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
                 svcSleepThread(2000000000LL);
                 continue;
             }
-            _countConnectionFailure(curlRes);
+            if (status == 0)
+                _countConnectionFailure(curlRes);
             return curlRes;
         }
 
@@ -259,7 +263,7 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
 
 void Dropbox::_countConnectionFailure(int curlRes)
 {
-    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp())
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp((long long)time(NULL)))
         return;
     printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
            displayName().c_str());
@@ -431,7 +435,7 @@ bool Dropbox::download(const RemoteFileInfo &file, const std::string &localPath)
         fclose(fp);
         // On an error the body is the JSON error, which went into the temp file
         // and is about to be deleted with the reason still in it.
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START, or said once already
             printf("Dropbox: download failed for %s\n", file.relPath.c_str());
         debugf("download of %s (%s) returned %d\n", file.relPath.c_str(),
                file.id.c_str(), res);
@@ -500,7 +504,7 @@ bool Dropbox::upload(const std::string &root, const std::string &relPath,
 
     if (res != 0)
     {
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START, or said once already
             printf("Dropbox: upload failed for %s\n", relPath.c_str());
         debugf("upload of %s returned %d\n", remotePath.c_str(), res);
         return false;

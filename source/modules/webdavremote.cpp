@@ -1,6 +1,7 @@
 #include "webdavremote.h"
 
 #include <stdio.h>
+#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -85,12 +86,14 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
         long status = _curl.getStatusCode();
         _learnAuthMethods();
         // Any answer from the server: it is still there (ConnectionFailures).
-        if (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes))
+        // A status counts even with a transport error: a server that sends
+        // 413 and closes during a PUT answered.
+        if (status != 0 || (!Curl::wasCancelled(curlRes) && !Curl::isConnectionError(curlRes)))
             _connectionFailures.answered();
 
         if (Curl::wasCancelled(curlRes))
         {
-            debugf("  stopped by START: %s\n", _curl.getURL().c_str());
+            debugf("  stopped by START: %s\n", urlWithoutCredentials(_curl.getURL()).c_str());
             return curlRes;
         }
         if (Curl::isCertificateError(curlRes))
@@ -103,14 +106,15 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
         {
             printf("  Network error (attempt %d/3):\n", attempt + 1);
             printf("    %s\n", curl_easy_strerror((CURLcode)curlRes));
-            debugf("  %s\n", _curl.getURL().c_str());
+            debugf("  %s\n", urlWithoutCredentials(_curl.getURL()).c_str());
             if (attempt < 2)
             {
                 _curl.rewindDownloadFile();
                 svcSleepThread(2000000000LL);
                 continue;
             }
-            _countConnectionFailure(curlRes);
+            if (status == 0)
+                _countConnectionFailure(curlRes);
             return curlRes;
         }
 
@@ -124,13 +128,13 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
             // Checked before the login: a server refusing Depth: infinity
             // answers 403 to an account it has just let in.
             debugf("  HTTP %ld (expected by the caller) for %s\n", status,
-                   _curl.getURL().c_str());
+                   urlWithoutCredentials(_curl.getURL()).c_str());
             return (int)status;
         case WEBDAV_STATUS_AUTH_FATAL:
             printf(CONSOLE_RED "  FATAL: WebDAV authentication failed (HTTP %ld)."
                    CONSOLE_RESET "\n", status);
             printf("  Check Url, User and Password in 3DSync.ini.\n");
-            debugf("  %s\n", _curl.getURL().c_str());
+            debugf("  %s\n", urlWithoutCredentials(_curl.getURL()).c_str());
             _fatalError = true;
             return (int)status;
         case WEBDAV_STATUS_RETRY:
@@ -141,17 +145,17 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
         case WEBDAV_STATUS_ERROR:
         default:
             printf(CONSOLE_RED "  WebDAV error: HTTP %ld" CONSOLE_RESET "\n", status);
-            debugf("  HTTP %ld for %s\n", status, _curl.getURL().c_str());
+            debugf("  HTTP %ld for %s\n", status, urlWithoutCredentials(_curl.getURL()).c_str());
             return (int)status;
         }
     }
-    debugf("  giving up on %s after 3 attempts\n", _curl.getURL().c_str());
+    debugf("  giving up on %s after 3 attempts\n", urlWithoutCredentials(_curl.getURL()).c_str());
     return -1;
 }
 
 void WebDavRemote::_countConnectionFailure(int curlRes)
 {
-    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp())
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp((long long)time(NULL)))
         return;
     printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
            displayName().c_str());
@@ -391,9 +395,9 @@ bool WebDavRemote::download(const RemoteFileInfo &file, const std::string &local
     if (res != 0)
     {
         fclose(fp);
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START, or said once already
             printf("WebDAV: download failed for %s\n", file.id.c_str());
-        debugf("  %d for %s\n", res, _curl.getURL().c_str());
+        debugf("  %d for %s\n", res, urlWithoutCredentials(_curl.getURL()).c_str());
         // A server error page was streamed into the temp file.
         debugFileBody("  error body", tmpPath);
         remove(tmpPath.c_str());
@@ -451,7 +455,7 @@ bool WebDavRemote::upload(const std::string &root, const std::string &relPath,
 
     if (res != 0)
     {
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START, or said once already
             printf("WebDAV: upload failed for %s\n", remotePath.c_str());
         debugf("  PUT of %s returned %d\n", tmpPath.c_str(), res);
         return false;
