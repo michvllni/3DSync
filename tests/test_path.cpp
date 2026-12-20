@@ -78,3 +78,49 @@ TEST(path, refuses_paths_that_could_leave_the_folder)
     CHECK(!isSafeRelativePath(std::string("/a\0b", 4)));
     CHECK(!isSafeRelativePath("/a\nb"));
 }
+
+TEST(path, both_kinds_of_leftover_are_recognised)
+{
+    CHECK(isTransferLeftover("/a.sav.3dstmp"));
+    CHECK(isTransferLeftover("/a.sav.3dsbak"));
+    CHECK(!isTransferLeftover("/a.sav"));
+    CHECK(!isTransferLeftover(".3dsbak"));
+    CHECK(!isTempTransferName("/a.sav.3dsbak"));
+}
+
+TEST(path, leftover_suffixes_ignore_case_as_fat_does)
+{
+    // On the SD card "a.sav.3DSBAK" is the same name as "a.sav.3dsbak".
+    CHECK(isTransferLeftover("/a.sav.3DSBAK"));
+    CHECK(isTransferLeftover("/a.sav.3DsTmP"));
+    CHECK(isTempTransferName("/a.sav.3DSTMP"));
+    CHECK(!isTempTransferName("/a.sav.3DSBAK"));
+}
+
+TEST(path, refuses_segments_fat_would_change_or_a_swap_would_trip_on)
+{
+    // FAT drops a trailing dot or space: "x.3dsbak." would land as a backup.
+    CHECK(!isSafeRelativePath("/x.3dsbak."));
+    CHECK(!isSafeRelativePath("/Game./main"));
+    CHECK(!isSafeRelativePath("/Game /main"));
+    // A leftover's name, as a file or as a folder on the way to one.
+    CHECK(!isSafeRelativePath("/main.3dsbak/x"));
+    CHECK(!isSafeRelativePath("/main.3DSTMP"));
+    CHECK(isSafeRelativePath("/Game.v2/main"));
+}
+
+TEST(path, a_remote_name_is_printed_without_control_characters)
+{
+    CHECK_STR_EQ(printableName("Game {EU}/main"), "Game {EU}/main");
+    CHECK_STR_EQ(printableName("\x1b[31mred"), "?[31mred");
+    CHECK_STR_EQ(printableName("a\nSync complete.\r"), "a?Sync complete.?");
+    CHECK_STR_EQ(printableName(std::string("x\x7f") + "y"), "x?y");
+    // UTF-8 is left alone.
+    CHECK_STR_EQ(printableName("Pok\xc3\xa9mon"), "Pok\xc3\xa9mon");
+}
+
+TEST(path, server_text_keeps_its_lines_but_no_other_control_characters)
+{
+    CHECK_STR_EQ(printableText("line one\nline two"), "line one\nline two");
+    CHECK_STR_EQ(printableText("<h1>\x1b[2J404</h1>\r\n"), "<h1>?[2J404</h1>?\n");
+}

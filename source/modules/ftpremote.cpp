@@ -308,7 +308,7 @@ std::string FtpRemote::_tagFor(const std::string &path, long long *sizeOut)
     if (res != 0)
     {
         // The caller turns this into "upload failed" with nothing to explain it.
-        debugf("MDTM/SIZE failed for %s (%d)\n", path.c_str(), res);
+        debugf("MDTM/SIZE failed for %s (%d)\n", printableName(path).c_str(), res);
         return "";
     }
 
@@ -316,7 +316,7 @@ std::string FtpRemote::_tagFor(const std::string &path, long long *sizeOut)
     long mtime = _curl.getFileTime();
     if (size < 0 || mtime < 0)
         debugf("%s: server reported size=%lld mtime=%ld — the change tag will "
-               "not be reliable\n", path.c_str(), (long long)size, mtime);
+               "not be reliable\n", printableName(path).c_str(), (long long)size, mtime);
     if (sizeOut)
         *sizeOut = (long long)(size < 0 ? -1 : size);
     return sizeTimeTag((long long)(size < 0 ? -1 : size), (long long)mtime);
@@ -348,13 +348,13 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
         if (!_fatalError && nothingThereYet(res))
         {
             debugf("nothing to list under \"%s\", treated as empty\n",
-                   dirPath.c_str());
+                   printableName(dirPath).c_str());
             return true;
         }
-        debugf("listing \"%s\" failed with %d\n", dirPath.c_str(), res);
+        debugf("listing \"%s\" failed with %d\n", printableName(dirPath).c_str(), res);
         return false;
     }
-    debugf("\"%s\": %d file(s), %d dir(s)\n", dirPath.c_str(), (int)ctx.files.size(),
+    debugf("\"%s\": %d file(s), %d dir(s)\n", printableName(dirPath).c_str(), (int)ctx.files.size(),
            (int)ctx.dirs.size());
 
     int filtered = 0;
@@ -365,7 +365,7 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
         std::string childRel = prefix + "/" + fileName;
 
         // Skip our own interrupted transfers.
-        if (isTempTransferName(childRel))
+        if (isTransferLeftover(childRel))
             continue;
         if (!filter.matches(childRel))
         {
@@ -380,13 +380,31 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
         out[childRel] = info;
     }
     if (filtered > 0)
-        debugf("\"%s\": %d file(s) left out by the filter, not tagged\n", dirPath.c_str(),
+        debugf("\"%s\": %d file(s) left out by the filter, not tagged\n",
+               printableName(dirPath).c_str(),
                filtered);
 
     for (auto &dirName : ctx.dirs)
     {
         std::string childPath = dirPath.empty() ? dirName : dirPath + "/" + dirName;
-        if (!_listDir(childPath, prefix + "/" + dirName, filter, out))
+        std::string childRel = prefix + "/" + dirName;
+        // curl refuses a control character in an FTP path, so entering such
+        // a folder would fail the whole listing.  Listed under its own name
+        // instead: the engine reports it as an unsafe name.
+        if (!isSafeRelativePath(childRel))
+        {
+            RemoteFileInfo unsafe;
+            unsafe.relPath = childRel;
+            out[childRel] = unsafe;
+            continue;
+        }
+        const char *why = _limits.refuse(childRel);
+        if (why)
+        {
+            printf("FTP: %s;\n  listing stopped.\n", why);
+            return false;
+        }
+        if (!_listDir(childPath, childRel, filter, out))
             return false;
     }
     return true;
@@ -395,6 +413,7 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
 bool FtpRemote::list(const std::string &root, const ExtensionFilter &filter,
                      std::map<std::string, RemoteFileInfo> &out)
 {
+    _limits = RemoteListLimits();
     return _listDir(root, "", filter, out);
 }
 
@@ -423,6 +442,7 @@ bool FtpRemote::download(const RemoteFileInfo &file, const std::string &localPat
         return false;
     }
     DownloadCheck check;
+    check.expectedSize = file.size;
     check.received = _curl.downloadedBytes();
     return finishDownload(fp, tmpPath, localPath, check);
 }

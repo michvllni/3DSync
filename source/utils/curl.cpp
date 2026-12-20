@@ -1,4 +1,5 @@
 #include "curl.h"
+#include "pathutil.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -792,8 +793,10 @@ int Curl::_trace_callback(CURL *handle, curl_infotype type, char *data,
         while (!line.empty() && (line[line.size() - 1] == '\r' ||
                                  line[line.size() - 1] == ' '))
             line.erase(line.size() - 1);
+        // Server text (names in a listing, headers, replies): an ESC in it
+        // would recolour the log.
         if (!line.empty())
-            debugf("%s %s\n", prefix, line.c_str());
+            debugf("%s %s\n", prefix, printableName(line).c_str());
         if (end == std::string::npos)
             break;
         start = end + 1;

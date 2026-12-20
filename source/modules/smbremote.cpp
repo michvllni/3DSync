@@ -235,7 +235,7 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
     struct smb2dir *dir = smb2_opendir(_smb2, dirPath.c_str());
     if (!dir)
     {
-        printf("SMB: cannot list %s: %s\n", dirPath.c_str(), _error());
+        printf("SMB: cannot list %s: %s\n", printableName(dirPath).c_str(), _error());
         return false;
     }
 
@@ -259,7 +259,7 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
         else if (ent->st.smb2_type == SMB2_TYPE_FILE)
         {
             // Skip our own interrupted transfers.
-            if (isTempTransferName(childRel))
+            if (isTransferLeftover(childRel))
                 continue;
 
             RemoteFileInfo info;
@@ -271,13 +271,20 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
         }
     }
     smb2_closedir(_smb2, dir);
-    debugf("\"%s\": %d subdir(s), %d file(s) so far\n", dirPath.c_str(),
+    debugf("\"%s\": %d subdir(s), %d file(s) so far\n", printableName(dirPath).c_str(),
            (int)subdirs.size(), (int)out.size());
 
     for (auto &sub : subdirs)
     {
         std::string childPath = dirPath.empty() ? sub : dirPath + "/" + sub;
-        if (!_listInto(childPath, prefix + "/" + sub, out))
+        std::string childRel = prefix + "/" + sub;
+        const char *why = _limits.refuse(childRel);
+        if (why)
+        {
+            printf("SMB: %s;\n  listing stopped.\n", why);
+            return false;
+        }
+        if (!_listInto(childPath, childRel, out))
             return false;
     }
     return true;
@@ -289,6 +296,7 @@ bool SmbRemote::list(const std::string &root, const ExtensionFilter &filter,
     (void)filter; // every file costs the same here, filtered or not
     if (!_ensureSession())
         return false;
+    _limits = RemoteListLimits();
     bool ok = _listInto(root, "", out);
     _settle(ok);
     return ok;
@@ -376,6 +384,7 @@ bool SmbRemote::_download(const RemoteFileInfo &file, const std::string &localPa
         return false;
     }
     DownloadCheck check;
+    check.expectedSize = file.size;
     check.received = (long long)offset;
     return finishDownload(fp, tmpPath, localPath, check);
 }

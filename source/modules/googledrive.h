@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../utils/curl.h"
+#include "remoteparse.h"
 #include "syncprovider.h"
 
 // Metadata for one file returned by the Drive files.list API.
@@ -17,7 +18,9 @@ struct DriveFileInfo
     std::string relPath;       // relative path from the listing root (set by listFolderRecursive)
     std::string modifiedTime;  // RFC 3339 string from Drive
     std::string md5;           // md5Checksum (empty for Google-native types)
+    long long   size;          // bytes, or -1 (Google-native types list none)
     bool        isFolder;
+    DriveFileInfo() : size(-1), isFolder(false) {}
 };
 
 class GoogleDrive : public SyncProvider
@@ -110,6 +113,8 @@ private:
     // be used (deleted, trashed, not shared with 3DSync any more).
     std::string _checkChosenFolder(const std::string &remoteName, const std::string &folderId);
     bool        _fatalError;
+    bool        _listStopped; // a limit stopped _listFolderRecursiveImpl
+    RemoteListLimits _limits;  // reset by each listFolderRecursive()
     // Find or create a single folder segment; returns folder ID or "".
     std::string _findOrCreateFolder(const std::string &name, const std::string &parentId);
     // Raw Drive files.list for one folder (non-recursive, handles pagination).

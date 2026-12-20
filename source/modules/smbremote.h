@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "remoteparse.h"
 #include "syncprovider.h"
 
 struct smb2_context;
@@ -49,6 +50,7 @@ private:
     struct smb2_context *_smb2;
     bool _connected;
     bool _fatalError;
+    RemoteListLimits _limits; // reset by each list()
     long long _lastActivity; // time() of the last request's end
     bool _lastFailed;        // ...and whether it failed
 

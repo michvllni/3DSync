@@ -245,7 +245,7 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
         // Cut at 200 characters so one error cannot fill the screen; debug
         // mode has already printed the whole body from perform().
         if (!expected && !body.empty())
-            printf(CONSOLE_RED "  %s" CONSOLE_RESET "\n", body.substr(0, 200).c_str());
+            printf(CONSOLE_RED "  %s" CONSOLE_RESET "\n", printableText(body.substr(0, 200)).c_str());
 
         return (int)status;
     }

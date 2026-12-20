@@ -87,11 +87,37 @@ void parseDavResponses(const std::string &xml, const std::string &rootHref,
 
         entry.tag = davTag(clean, start, end);
         std::string length = xmlTagText(clean, "getcontentlength", start, end);
-        char *endp = NULL;
-        long long size = length.empty() ? -1 : strtoll(length.c_str(), &endp, 10);
-        entry.size = (endp == NULL || *endp != '\0' || size < 0) ? -1 : size;
+        entry.size = parseListedSize(length);
         out.push_back(entry);
     }
+}
+
+long long parseListedSize(const std::string &text)
+{
+    if (text.empty() || text.size() > 18) // 18 digits cannot overflow
+        return -1;
+    long long size = 0;
+    for (char c : text)
+    {
+        if (c < '0' || c > '9')
+            return -1;
+        size = size * 10 + (c - '0');
+    }
+    return size;
+}
+
+const char *RemoteListLimits::refuse(const std::string &childRel)
+{
+    int depth = 0;
+    for (char c : childRel)
+        if (c == '/')
+            depth++;
+    if (depth > REMOTE_MAX_DEPTH)
+        return "folders nested more than 32 deep";
+    if (_folders >= REMOTE_MAX_FOLDERS)
+        return "more than 4096 folders";
+    _folders++;
+    return NULL;
 }
 
 WebDavMkcolResult webdavMkcolResult(int res, long status)
@@ -130,7 +156,7 @@ void parseDropboxEntries(const std::string &response, const std::string &root,
             continue;
 
         // Skip our own interrupted transfers.
-        if (isTempTransferName(relPath))
+        if (isTransferLeftover(relPath))
             continue;
 
         RemoteFileInfo info;

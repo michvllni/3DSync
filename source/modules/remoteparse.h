@@ -15,6 +15,31 @@
 // Change tag for a remote that offers no checksum, only a size and a time.
 std::string sizeTimeTag(long long size, long long mtime);
 
+// A size a listing gives as text (WebDAV's getcontentlength, Drive's "size"):
+// plain decimal digits, else -1, unknown, which skips the size check rather
+// than failing a download on a value the server garbled.
+long long parseListedSize(const std::string &text);
+
+// Bounds on one recursive listing (FTP, SMB, WebDAV one folder at a time,
+// Drive), asked before each folder is entered.  Past REMOTE_MAX_DEPTH levels
+// the 3DS's stack would run out; past REMOTE_MAX_FOLDERS folders a server
+// (or two symlinks back to their parent, which Samba follows) would keep the
+// listing busy for ever.  Either stops the listing: list() fails, and the
+// engine leaves that remote out of the run.
+const int REMOTE_MAX_DEPTH = 32;
+const int REMOTE_MAX_FOLDERS = 4096;
+class RemoteListLimits
+{
+public:
+    RemoteListLimits() : _folders(0) {}
+    // NULL if the listing may enter childRel (its path from the sync root,
+    // "/a/b"), else why not, to print.  Counts the folder when it may.
+    const char *refuse(const std::string &childRel);
+
+private:
+    int _folders;
+};
+
 // One <response> from a WebDAV multistatus body.
 struct DavEntry
 {

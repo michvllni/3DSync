@@ -193,12 +193,12 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
         if (status == 403 || status == 507)
         {
             debugf("PROPFIND Depth: %s on \"%s\" refused with HTTP %ld\n", depth,
-                   requestPath.c_str(), status);
+                   printableName(requestPath).c_str(), status);
             _noInfiniteDepth = true;
             return false;
         }
         debugf("PROPFIND Depth: %s on \"%s\" failed with %d (HTTP %ld)\n", depth,
-               requestPath.c_str(), res, status);
+               printableName(requestPath).c_str(), res, status);
         return false;
     }
 
@@ -211,7 +211,7 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
     // Depth 0 only ever describes the root, which is never listed.
     if (out.size() == before && strcmp(depth, "0") != 0)
         debugf("PROPFIND on \"%s\" parsed no entries below \"%s\" from %d bytes\n",
-               requestPath.c_str(), rootHref.c_str(), (int)body.size());
+               printableName(requestPath).c_str(), rootHref.c_str(), (int)body.size());
     return true;
 }
 
@@ -291,13 +291,19 @@ bool WebDavRemote::_listDepthOne(const std::string &root, const std::string &pre
 
         if (entry.isCollection)
         {
+            const char *why = _limits.refuse(childRel);
+            if (why)
+            {
+                printf("WebDAV: %s;\n  listing stopped.\n", why);
+                return false;
+            }
             _collections.insert(normalizeRemotePath(childPath));
             if (!_listDepthOne(childPath, childRel, out))
                 return false;
             continue;
         }
 
-        if (isTempTransferName(childRel))
+        if (isTransferLeftover(childRel))
             continue;
 
         RemoteFileInfo info;
@@ -314,6 +320,7 @@ bool WebDavRemote::list(const std::string &root, const ExtensionFilter &filter,
                         std::map<std::string, RemoteFileInfo> &out)
 {
     (void)filter; // every file costs the same here, filtered or not
+    _limits = RemoteListLimits();
     if (!_noInfiniteDepth)
     {
         std::vector<DavEntry> entries;
@@ -326,7 +333,7 @@ bool WebDavRemote::list(const std::string &root, const ExtensionFilter &filter,
                     _collections.insert(normalizeRemotePath(root + entry.relPath));
                     continue;
                 }
-                if (isTempTransferName(entry.relPath))
+                if (isTransferLeftover(entry.relPath))
                     continue;
 
                 RemoteFileInfo info;
@@ -378,6 +385,7 @@ bool WebDavRemote::download(const RemoteFileInfo &file, const std::string &local
         return false;
     }
     DownloadCheck check;
+    check.expectedSize = file.size;
     check.received = _curl.downloadedBytes();
     return finishDownload(fp, tmpPath, localPath, check);
 }

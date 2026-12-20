@@ -20,9 +20,6 @@ FILE *openTempFor(const std::string &localPath, std::string &tmpPathOut);
 // restored if the swap fails.  Removes tmpPath on failure.
 bool replaceLocalFile(const std::string &tmpPath, const std::string &localPath);
 
-// Suffix of the file replaceLocalFile() parks the previous version under.
-extern const char *BACKUP_SUFFIX;
-
 // The files under base, as '/'-prefixed paths relative to it, descending into
 // subfolders when recursive.  Leftovers of an interrupted transfer are not
 // files to sync: "<name>.3dstmp" is skipped, and so is "<name>.3dsbak" — which
@@ -36,8 +33,12 @@ std::vector<std::string> listLocalFiles(const std::string &base, bool recursive)
 // hashOf) the content check.
 struct DownloadCheck
 {
-    DownloadCheck() : received(-1), hashOf(NULL) {}
+    DownloadCheck() : received(-1), expectedSize(-1), hashOf(NULL) {}
     long long received;    // bytes the transfer handed to fwrite()
+    // The size the listing gave (RemoteFileInfo::size), or -1: catches a
+    // server or connection that ends the stream early without an error,
+    // which received alone cannot.
+    long long expectedSize;
     std::string (*hashOf)(const std::string &path);
     std::string expectedHash; // what hashOf() must return for the file
 };

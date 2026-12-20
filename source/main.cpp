@@ -870,9 +870,14 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
     }
     syncAllEntries(connected, syncEntries, manifest, summary, ui, review);
 
-    if (!manifest.saveIfChanged())
-        printf(CONSOLE_RED "Sync state could not be saved — the next run will\n"
-               "re-examine every file.\n" CONSOLE_RESET);
+    bool stateSaved = manifest.saveIfChanged();
+    if (!stateSaved)
+    {
+        // What an earlier per-entry save wrote is still there.
+        printf(CONSOLE_RED "Sync state could not be saved; the\n"
+               "next run re-examines what changed.\n" CONSOLE_RESET);
+        summary.problems.push_back("sync state: could not be saved");
+    }
 
     printf("\n--- Sync Summary ---\n");
     for (auto &line : summaryLines(summary))
@@ -882,7 +887,8 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
     snprintf(result, sizeof(result), "%d up, %d down", summary.uploaded, summary.downloaded);
     if (ui.cancelRequested())
     {
-        printf(CONSOLE_RED "\nSync cancelled. Progress has been saved.\n" CONSOLE_RESET);
+        printf(CONSOLE_RED "\nSync cancelled.%s\n" CONSOLE_RESET,
+               stateSaved ? " Progress has been saved." : "");
         frontend::setLastResult(std::string("cancelled, ") + result, false);
     }
     else if (summary.hasErrors())

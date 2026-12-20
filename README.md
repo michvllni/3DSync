@@ -496,7 +496,8 @@ and for Google Drive and Dropbox only once it matches the checksum the remote
 published. Otherwise the old save stays, and the run says so (a full SD card
 is the usual cause). The previous version is moved aside as `<name>.3dsbak`
 while the new one takes its place; if the console stops in between, the next
-sync puts the backup back. Leftover `.3dstmp` and `.3dsbak` files are never
+sync puts the backup back. A download that is shorter than the size the
+server listed is refused too. Leftover `.3dstmp` and `.3dsbak` files are never
 synced. A folder with the same name as a remote file is left alone and
 reported.
 

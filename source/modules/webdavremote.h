@@ -46,6 +46,7 @@ private:
     std::string _user;
     std::string _password;
     bool _fatalError;
+    RemoteListLimits _limits; // reset by each list()
     bool _noInfiniteDepth; // set once a server rejects Depth: infinity
     // CURLAUTH_ANY until the server's first 401 says which methods it takes;
     // CURLAUTH_BASIC from then on if Basic is the only one, so the

@@ -566,3 +566,20 @@ TEST(nway, a_remote_name_that_leaves_the_folder_is_never_written)
     // The other remotes are not sent it either.
     CHECK(f.b.files.find("/../escaped.sav") == f.b.files.end());
 }
+
+TEST(nway, a_leftover_name_from_a_remote_never_reaches_the_3ds)
+{
+    Fixture f;
+    // On the 3DS a .3dsbak reads as one of 3DSync's own backups: restored
+    // over a deleted save, or in the way of the next swap.
+    f.a.setRemote("/game.sav.3dsbak", "planted");
+    f.a.setRemote("/game.sav.3dstmp", "half");
+    f.a.setRemote("/ok.sav", "fine");
+
+    CHECK(f.run());
+    CHECK(f.local.exists("/ok.sav"));
+    CHECK(!f.local.exists("/game.sav.3dsbak"));
+    CHECK(!f.local.exists("/game.sav.3dstmp"));
+    CHECK_EQ(f.a.downloaded.size(), (size_t)1);
+    CHECK(f.b.files.find("/game.sav.3dsbak") == f.b.files.end());
+}

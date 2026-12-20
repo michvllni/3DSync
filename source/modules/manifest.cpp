@@ -3,11 +3,13 @@
 #include "../utils/debug.h"
 #include "../utils/fsutil.h"
 #include "../utils/json.h"
+#include "../utils/pathutil.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 Manifest::Manifest(const std::string &path) : _path(path), _dirty(false) {}
 
@@ -55,8 +57,51 @@ static size_t objectEnd(const std::string &json, size_t pos)
 // The parser tolerates both compact ("key":"val") and spaced ("key": "val")
 // separators, matching the convention used by _extractString / GoogleDrive.
 // ---------------------------------------------------------------------------
+// save() writes the whole file to .3dstmp, closes it, then swaps it in
+// through replaceLocalFile().  A run cut off between the two renames leaves no
+// manifest: the .3dstmp beside it is then the newest complete state, and the
+// .3dsbak the one before.  Without either every file would look unseen.  A
+// backup with no temp file is not a cut-off save — the user may have deleted
+// the manifest to start afresh — and is left alone.
+static bool completeManifestFile(const std::string &path)
+{
+    FILE *fp = fopen(path.c_str(), "rb");
+    if (!fp)
+        return false;
+    // save() ends every file with "}\n"; anything else stopped part way.
+    char tail[2] = {0, 0};
+    bool ok = fseek(fp, -2, SEEK_END) == 0 && fread(tail, 1, 2, fp) == 2;
+    fclose(fp);
+    return ok && tail[0] == '}' && tail[1] == '\n';
+}
+
+void Manifest::recoverInterruptedSave()
+{
+    struct stat st = {};
+    if (stat(_path.c_str(), &st) == 0)
+        return;
+    std::string tmpPath = _path + TEMP_SUFFIX;
+    std::string bakPath = _path + BACKUP_SUFFIX;
+    if (stat(tmpPath.c_str(), &st) != 0)
+        return; // a first run, or a manifest deleted on purpose
+    const std::string &use = completeManifestFile(tmpPath) ? tmpPath : bakPath;
+    if (rename(use.c_str(), _path.c_str()) != 0)
+    {
+        debugErrno("recovering the manifest", use);
+        return;
+    }
+    printf("Recovered the sync state from a save\n"
+           "that was cut short.\n");
+    if (use == bakPath)
+        ::remove(tmpPath.c_str());
+    else if (stat(bakPath.c_str(), &st) == 0 && ::remove(bakPath.c_str()) != 0)
+        debugErrno("removing", bakPath);
+}
+
 bool Manifest::load()
 {
+    recoverInterruptedSave();
+
     FILE *fp = fopen(_path.c_str(), "r");
     if (!fp)
     {
@@ -178,6 +223,10 @@ bool Manifest::load()
 // card leaves the previous manifest whole rather than a truncated one.
 bool Manifest::save()
 {
+    // A swap earlier in this run that could neither move its file in nor
+    // put the old one back left the pair recoverInterruptedSave() reads;
+    // recovered first, so openTempFor() does not take the backup for stale.
+    recoverInterruptedSave();
     std::string tmpPath;
     FILE *fp = openTempFor(_path, tmpPath);
     if (!fp)
