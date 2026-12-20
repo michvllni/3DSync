@@ -8,6 +8,7 @@
 #include <3ds.h>
 
 #include "../sync/extfilter.h"
+#include "../utils/cancel.h"
 #include "../utils/debug.h"
 #include "../utils/fsutil.h"
 #include "../utils/pathutil.h"
@@ -438,6 +439,15 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
         info.id = childPath;
         info.relPath = childRel;
         info.tag = _tagFor(childPath, &info.size);
+        // No tag is no listing: an empty one reads as "changed" against the
+        // manifest, which downloads the file or asks about a conflict.
+        if (info.tag.empty())
+        {
+            if (!transferCancelled() && !_fatalError)
+                printf("FTP: cannot read the size and date of\n  %s\n",
+                       printableName(childRel).c_str());
+            return false;
+        }
         out[childRel] = info;
     }
     if (filtered > 0)

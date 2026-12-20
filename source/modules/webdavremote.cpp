@@ -23,7 +23,7 @@ static const char *PROPFIND_BODY =
 WebDavRemote::WebDavRemote(const std::string &baseUrl, const std::string &user,
                            const std::string &password, const TlsTrust &trust)
     : _baseUrl(baseUrl), _user(user), _password(password), _fatalError(false),
-      _noInfiniteDepth(false), _authMethods(CURLAUTH_ANY)
+      _noInfiniteDepth(false), _connecting(false), _authMethods(CURLAUTH_ANY)
 {
     _curl.setTrust(trust);
     if (_baseUrl.empty() || _baseUrl[_baseUrl.size() - 1] != '/')
@@ -34,7 +34,9 @@ WebDavRemote::WebDavRemote(const std::string &baseUrl, const std::string &user,
     size_t schemeEnd = _baseUrl.find("://");
     size_t hostStart = (schemeEnd == std::string::npos) ? 0 : schemeEnd + 3;
     size_t pathStart = _baseUrl.find('/', hostStart);
-    _basePath = (pathStart == std::string::npos) ? "/" : _baseUrl.substr(pathStart);
+    // Decoded: hrefs are compared after urlDecode(), so a Url= with %20 or
+    // %40 in it would otherwise match nothing and every listing look empty.
+    _basePath = urlDecode((pathStart == std::string::npos) ? "/" : _baseUrl.substr(pathStart));
 }
 
 bool WebDavRemote::hasFatalError() const { return _fatalError; }
@@ -137,7 +139,7 @@ int WebDavRemote::_performWithRetry(FILE *uploadFile, long expectedStatus)
             return curlRes;
         }
 
-        switch (webdavStatusAction(status, expectedStatus, attempt < 2))
+        switch (webdavStatusAction(status, expectedStatus, attempt < 2, _connecting))
         {
         case WEBDAV_STATUS_OK:
             return 0;
@@ -186,7 +188,10 @@ void WebDavRemote::_countConnectionFailure(int curlRes)
 bool WebDavRemote::connect()
 {
     std::vector<DavEntry> entries;
-    if (!_propfind("", "0", entries))
+    _connecting = true;
+    bool reached = _propfind("", "0", entries);
+    _connecting = false;
+    if (!reached)
     {
         printf("%s: cannot reach %s\n", displayName().c_str(),
                urlWithoutCredentials(_baseUrl).c_str());
@@ -242,14 +247,20 @@ bool WebDavRemote::_propfind(const std::string &path, const char *depth,
 
     if (rawBody)
         *rawBody = body;
-    size_t before = out.size();
-    parseDavResponses(body, rootHref, out);
-    // Nothing parsed out of a 207 means the hrefs did not start with the root
-    // this code expects, which would otherwise look like an empty remote.
-    // Depth 0 only ever describes the root, which is never listed.
-    if (out.size() == before && strcmp(depth, "0") != 0)
-        debugf("PROPFIND on \"%s\" parsed no entries below \"%s\" from %d bytes\n",
-               printableName(requestPath).c_str(), rootHref.c_str(), (int)body.size());
+    int matched = parseDavResponses(body, rootHref, out);
+    // A 207 always describes the folder it was sent to, so not even that
+    // under rootHref means the hrefs are spelled some other way.  Taken as an
+    // empty folder it would upload everything again on every run.
+    if (matched == 0 && strcmp(depth, "0") != 0)
+    {
+        printf("%s: the server's listing of \"%s\" names\n", displayName().c_str(),
+               printableName(requestPath).c_str());
+        printf("  no path under %s.\n", printableName(rootHref).c_str());
+        debugf("PROPFIND on \"%s\" matched nothing below \"%s\" in %d bytes\n",
+               printableName(requestPath).c_str(), printableName(rootHref).c_str(),
+               (int)body.size());
+        return false;
+    }
     return true;
 }
 

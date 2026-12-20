@@ -169,6 +169,41 @@ TEST(webdav_parse, reads_files_and_collections)
     CHECK(!out[1].isCollection);
 }
 
+TEST(webdav_parse, unescapes_xml_in_hrefs)
+{
+    // #61 S13: "A & B.sav" arrives as &amp;, and must match the local file.
+    const char *body =
+        "<multistatus><response><href>/dav/3DS/A%20&amp;%20B.sav</href><propstat><prop>"
+        "<resourcetype/><getcontentlength>1</getcontentlength>"
+        "</prop></propstat></response></multistatus>";
+    std::vector<DavEntry> out;
+    CHECK_EQ(parseDavResponses(body, "/dav/3DS/", out), 1);
+    CHECK_EQ(out.size(), (size_t)1);
+    CHECK_STR_EQ(out[0].relPath, "/A & B.sav");
+}
+
+TEST(webdav_parse, counts_the_root_as_matched)
+{
+    std::vector<DavEntry> out;
+    CHECK_EQ(parseDavResponses(DAV_BODY, "/dav/3DS/", out), 3);
+    // The root spelled without its slash still counts, and is not listed.
+    const char *bare =
+        "<multistatus><response><href>/dav/3DS</href><propstat><prop>"
+        "<resourcetype><collection/></resourcetype></prop></propstat></response></multistatus>";
+    std::vector<DavEntry> empty;
+    CHECK_EQ(parseDavResponses(bare, "/dav/3DS/", empty), 1);
+    CHECK(empty.empty());
+}
+
+TEST(webdav_parse, a_listing_under_another_root_matches_nothing)
+{
+    // #61 S12: a Url= with %20 compared against decoded hrefs matched nothing,
+    // which looked like an empty folder; the provider now fails on 0.
+    std::vector<DavEntry> out;
+    CHECK_EQ(parseDavResponses(DAV_BODY, "/dav/My%20Saves/", out), 0);
+    CHECK(out.empty());
+}
+
 TEST(webdav_parse, reads_the_size_where_given)
 {
     std::vector<DavEntry> out;
@@ -546,10 +581,19 @@ TEST(webdavstatus, a_wrong_password_stays_a_failed_login)
 {
     // 401 is never a depth refusal, not even on the infinite listing.
     CHECK_EQ(webdavStatusAction(401, WEBDAV_EXPECT_DEPTH_REFUSAL, true), WEBDAV_STATUS_AUTH_FATAL);
-    // A 403 on any other request — the depth-one listing included — is.
+    // While connecting, a 403 on any other request is a refused login too.
     CHECK_EQ(webdavStatusAction(403, 0, true), WEBDAV_STATUS_AUTH_FATAL);
     CHECK_EQ(webdavStatusAction(403, 404, true), WEBDAV_STATUS_AUTH_FATAL);
     CHECK_EQ(webdavStatusAction(403, WEBDAV_MKCOL_EXISTS_STATUS, true), WEBDAV_STATUS_AUTH_FATAL);
+}
+
+TEST(webdavstatus, a_forbidden_file_after_connecting_is_that_files_error)
+{
+    // One forbidden name must not end the whole remote (#61 B7).
+    CHECK_EQ(webdavStatusAction(403, 0, true, false), WEBDAV_STATUS_ERROR);
+    CHECK_EQ(webdavStatusAction(403, 0, false, false), WEBDAV_STATUS_ERROR);
+    // A wrong password is fatal whenever it shows.
+    CHECK_EQ(webdavStatusAction(401, 0, true, false), WEBDAV_STATUS_AUTH_FATAL);
 }
 
 TEST(webdavstatus, other_answers)

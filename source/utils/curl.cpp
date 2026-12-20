@@ -430,6 +430,9 @@ void Curl::printCertificateHelp(const char *remoteName, int curlCode, bool canOp
         printf("  %s\n", line.c_str());
 }
 
+// The most a response kept in memory may hold; see _write_callback().
+static const size_t MAX_RESPONSE_BYTES = 8u << 20;
+
 // How long a transfer may go without receiving a byte; see _applyDefaults().
 static const long STALL_SECONDS = 60;
 
@@ -902,6 +905,16 @@ size_t Curl::_write_callback(void *data, size_t size, size_t nmemb, void *userda
                    "bytes: %s\n", (int)(written * size), (int)totalSize,
                    strerror(errno));
         return written;
+    }
+    // What is kept in memory is a listing, a token or an error body: none
+    // comes near this, and a hostile or broken server streaming without end
+    // would otherwise take the 3DS's memory with it.  Returning 0 ends the
+    // transfer with CURLE_WRITE_ERROR.
+    if (self->_responseData.size() + totalSize > MAX_RESPONSE_BYTES)
+    {
+        printf(CONSOLE_RED "  Server response over %d MB: stopped." CONSOLE_RESET "\n",
+               (int)(MAX_RESPONSE_BYTES >> 20));
+        return 0;
     }
     self->_responseData.append(static_cast<char *>(data), totalSize);
     return totalSize;
