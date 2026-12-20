@@ -1,0 +1,21 @@
+Applied after devkitPro's 3DS patch (mbedtls-builder in 3dsync-devcontainer.Dockerfile):
+a failed sslcGenerateRandomData() fails the seeding instead of handing the
+DRBG an uninitialised buffer as entropy, e.g. when sslcInit() failed.
+
+--- a/library/entropy.c
++++ b/library/entropy.c
+@@ -101,7 +101,13 @@
+                                unsigned char *output, size_t len, size_t *olen )
+     {
+         (void)(data);
+-        sslcGenerateRandomData(output, len);
++        /* A failed SSL service (sslcInit) must fail the seeding, not hand
++         * the DRBG an uninitialised buffer as entropy. */
++        if (R_FAILED(sslcGenerateRandomData(output, len))) {
++            if(olen)
++                *olen = 0;
++            return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
++        }
+         if(olen)
+             *olen = len;
+         return 0;

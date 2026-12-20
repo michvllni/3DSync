@@ -61,7 +61,9 @@ RUN git clone https://github.com/sahlberg/libsmb2.git /tmp/libsmb2 \
 # release.  Same 2.28 API and ABI, so the image's libcurl links against it
 # unchanged.  Built the way devkitPro's PKGBUILD builds 2.28.8: its patch
 # (the 3DS entropy source, two #if guards), its config and 3dsvars.sh's
-# flags.  The release tarball and the patch are pinned by SHA-256.
+# flags.  The release tarball and the patch are pinned by SHA-256.  Ours,
+# docker/mbedtls-3ds-entropy-check.patch, makes a failing 3DS random source
+# fail the seeding: devkitPro's ignores sslcGenerateRandomData()'s result.
 FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 AS mbedtls-builder
 
 ARG MBEDTLS_VERSION
@@ -79,6 +81,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     perl \
     && rm -rf /var/lib/apt/lists/*
 
+COPY docker/mbedtls-3ds-entropy-check.patch /tmp/mbedtls-3ds-entropy-check.patch
+
 # 3DS.cmake puts portlibs/3ds/include before the source tree: devkitPro's
 # 2.28.8 headers would be compiled instead of these.
 RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3ds/include/psa \
@@ -91,6 +95,7 @@ RUN rm -rf /opt/devkitpro/portlibs/3ds/include/mbedtls /opt/devkitpro/portlibs/3
     && tar xjf mbedtls.tar.bz2 \
     && cd "mbedtls-${MBEDTLS_VERSION}" \
     && patch -Np1 -i /tmp/mbedtls-3ds.patch \
+    && patch -Np1 -i /tmp/mbedtls-3ds-entropy-check.patch \
     && ./scripts/config.pl set MBEDTLS_ENTROPY_HARDWARE_ALT \
     && ./scripts/config.pl set MBEDTLS_NO_PLATFORM_ENTROPY \
     && ./scripts/config.pl set MBEDTLS_CMAC_C \
