@@ -108,3 +108,13 @@ TEST(path, refuses_segments_fat_would_change_or_a_swap_would_trip_on)
     CHECK(!isSafeRelativePath("/main.3DSTMP"));
     CHECK(isSafeRelativePath("/Game.v2/main"));
 }
+
+TEST(path, a_remote_name_is_printed_without_control_characters)
+{
+    CHECK_STR_EQ(printableName("Game {EU}/main"), "Game {EU}/main");
+    CHECK_STR_EQ(printableName("\x1b[31mred"), "?[31mred");
+    CHECK_STR_EQ(printableName("a\nSync complete.\r"), "a?Sync complete.?");
+    CHECK_STR_EQ(printableName(std::string("x\x7f") + "y"), "x?y");
+    // UTF-8 is left alone.
+    CHECK_STR_EQ(printableName("Pok\xc3\xa9mon"), "Pok\xc3\xa9mon");
+}

@@ -738,7 +738,7 @@ static bool listEntry(std::vector<Participant> &participants, const SyncEntry &e
             // skip them already; Drive and Dropbox never did.
             if (isTransferLeftover(it->first))
             {
-                debugf("%s: leftover %s skipped\n", p.label.c_str(), it->first.c_str());
+                debugf("%s: leftover %s skipped\n", p.label.c_str(), printableName(it->first).c_str());
                 it = p.files.erase(it);
                 continue;
             }
@@ -747,7 +747,8 @@ static bool listEntry(std::vector<Participant> &participants, const SyncEntry &e
                 ++it;
                 continue;
             }
-            debugf("unsafe name from %s skipped: \"%s\"\n", p.label.c_str(), it->first.c_str());
+            debugf("unsafe name from %s skipped: \"%s\"\n", p.label.c_str(),
+                   printableName(it->first).c_str());
             it = p.files.erase(it);
             unsafe++;
         }

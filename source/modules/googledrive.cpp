@@ -18,7 +18,7 @@ GoogleDrive::GoogleDrive(const std::string &clientId, const std::string &clientS
                          const std::string &directToken)
     : _token(directToken), _clientId(clientId), _clientSecret(clientSecret),
       _refreshToken(refreshToken), _folderId(folderId), _uploadCount(0),
-      _fatalError(false)
+      _fatalError(false), _listTooDeep(false)
 {
 }
 
@@ -576,7 +576,7 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
     {
         std::string query = "'" + folderId + "' in parents and trashed=false";
         std::string url = "https://www.googleapis.com/drive/v3/files"
-                          "?fields=nextPageToken,files(id,name,md5Checksum,modifiedTime,mimeType)"
+                          "?fields=nextPageToken,files(id,name,md5Checksum,size,modifiedTime,mimeType)"
                           "&pageSize=1000"
                           "&q=" +
                           _urlEncode(query);
@@ -614,41 +614,26 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
         std::string response = _curl.getResponse();
         pageToken = _extractJsonString(response, "nextPageToken");
 
-        // Parse the "files" array: find each '{' that opens a file object
-        size_t arrPos = response.find("\"files\"");
-        if (arrPos == std::string::npos)
+        // Drive omits "files" for an empty folder.  Split string-aware: a '}'
+        // in a file name must not cut its object short, which would drop the
+        // md5Checksum and size the download is checked against.
+        std::vector<std::string> objects;
+        jsonSplitArray(response, "files", objects);
+        if (objects.empty())
+            debugf("no files listed for folder %s\n", folderId.c_str());
+        for (const std::string &obj : objects)
         {
-            // Drive omits "files" for an empty folder, so this is usually fine.
-            debugf("no \"files\" array for folder %s\n", folderId.c_str());
-            break;
-        }
-        arrPos = response.find('[', arrPos);
-        if (arrPos == std::string::npos)
-        {
-            debugBody("malformed files array", response);
-            break;
-        }
-
-        size_t objPos = arrPos;
-        while ((objPos = response.find('{', objPos + 1)) != std::string::npos)
-        {
-            size_t objEnd = response.find('}', objPos + 1);
-            if (objEnd == std::string::npos)
-                break;
-            std::string obj = response.substr(objPos, objEnd - objPos + 1);
-
             DriveFileInfo info;
             info.id = _extractJsonString(obj, "id");
             info.name = _extractJsonString(obj, "name");
             info.md5 = _extractJsonString(obj, "md5Checksum");
             info.modifiedTime = _extractJsonString(obj, "modifiedTime");
+            info.size = parseListedSize(_extractJsonString(obj, "size"));
             std::string mime = _extractJsonString(obj, "mimeType");
             info.isFolder = (mime == "application/vnd.google-apps.folder");
 
             if (!info.id.empty() && !info.name.empty())
                 result.push_back(info);
-
-            objPos = objEnd;
         }
     } while (!pageToken.empty());
 
@@ -669,7 +654,22 @@ void GoogleDrive::_listFolderRecursiveImpl(const std::string &folderId,
         std::string rel = prefix + "/" + item.name;
         if (item.isFolder)
         {
+            RemoteFolderVerdict verdict = remoteFolderVerdict(rel);
+            if (verdict == REMOTE_FOLDER_SKIP)
+            {
+                debugf("a folder with an unsafe name skipped\n");
+                continue;
+            }
+            if (verdict == REMOTE_FOLDER_TOO_DEEP)
+            {
+                printf("Drive: folders nested more than %d deep;\n  listing stopped.\n",
+                       REMOTE_MAX_DEPTH);
+                _listTooDeep = true;
+                return;
+            }
             _listFolderRecursiveImpl(item.id, rel, result);
+            if (_listTooDeep)
+                return;
         }
         else
         {
@@ -682,6 +682,7 @@ void GoogleDrive::_listFolderRecursiveImpl(const std::string &folderId,
 std::map<std::string, DriveFileInfo> GoogleDrive::listFolderRecursive(const std::string &folderId)
 {
     std::map<std::string, DriveFileInfo> result;
+    _listTooDeep = false;
     _listFolderRecursiveImpl(folderId, "", result);
     return result;
 }
@@ -897,6 +898,8 @@ bool GoogleDrive::downloadFile(const DriveFileInfo &file, const std::string &loc
     check.received = _curl.downloadedBytes();
     check.hashOf = computeMd5Hex;
     check.expectedHash = file.md5;
+    // Without an md5Checksum the size is all there is to check against.
+    check.expectedSize = file.size;
     return finishDownload(fp, tmpPath, localPath, check);
 }
 
@@ -961,7 +964,7 @@ bool GoogleDrive::list(const std::string &root, const ExtensionFilter &filter,
 {
     (void)filter; // every file costs the same here, filtered or not
     std::map<std::string, DriveFileInfo> driveFiles = listFolderRecursive(root);
-    if (_fatalError)
+    if (_fatalError || _listTooDeep)
         return false;
 
     for (auto &kv : driveFiles)
@@ -970,6 +973,7 @@ bool GoogleDrive::list(const std::string &root, const ExtensionFilter &filter,
         info.id = kv.second.id;
         info.relPath = kv.first;
         info.tag = kv.second.md5;
+        info.size = kv.second.size;
         out[kv.first] = info;
     }
     return true;
@@ -981,6 +985,7 @@ bool GoogleDrive::download(const RemoteFileInfo &file, const std::string &localP
     dfi.id = file.id;
     dfi.relPath = file.relPath;
     dfi.md5 = file.tag;
+    dfi.size = file.size;
     return downloadFile(dfi, localPath);
 }
 

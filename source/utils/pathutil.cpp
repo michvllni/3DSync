@@ -72,6 +72,15 @@ bool isSafeRelativePath(const std::string &relPath)
     return true;
 }
 
+std::string printableName(const std::string &name)
+{
+    std::string out = name;
+    for (char &c : out)
+        if ((unsigned char)c < 0x20 || c == 0x7f)
+            c = '?';
+    return out;
+}
+
 std::string asciiLower(const std::string &s)
 {
     std::string out(s);

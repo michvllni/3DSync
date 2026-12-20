@@ -15,6 +15,25 @@
 // Change tag for a remote that offers no checksum, only a size and a time.
 std::string sizeTimeTag(long long size, long long mtime);
 
+// A size a listing gives as text (WebDAV's getcontentlength, Drive's "size"):
+// plain decimal digits, else -1, unknown, which skips the size check rather
+// than failing a download on a value the server garbled.
+long long parseListedSize(const std::string &text);
+
+// Whether a recursive listing goes into a remote folder, given its path from
+// the sync root ("/a/b").  A folder whose name isSafeRelativePath() refuses is
+// skipped: every file in it would be refused anyway, and its name never
+// reaches the console.  Past REMOTE_MAX_DEPTH levels the listing stops, so a
+// server nesting folders without end cannot exhaust the 3DS's stack.
+const int REMOTE_MAX_DEPTH = 32;
+enum RemoteFolderVerdict
+{
+    REMOTE_FOLDER_LIST,
+    REMOTE_FOLDER_SKIP,
+    REMOTE_FOLDER_TOO_DEEP
+};
+RemoteFolderVerdict remoteFolderVerdict(const std::string &childRel);
+
 // One <response> from a WebDAV multistatus body.
 struct DavEntry
 {

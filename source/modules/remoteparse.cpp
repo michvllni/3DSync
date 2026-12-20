@@ -87,11 +87,34 @@ void parseDavResponses(const std::string &xml, const std::string &rootHref,
 
         entry.tag = davTag(clean, start, end);
         std::string length = xmlTagText(clean, "getcontentlength", start, end);
-        char *endp = NULL;
-        long long size = length.empty() ? -1 : strtoll(length.c_str(), &endp, 10);
-        entry.size = (endp == NULL || *endp != '\0' || size < 0) ? -1 : size;
+        entry.size = parseListedSize(length);
         out.push_back(entry);
     }
+}
+
+long long parseListedSize(const std::string &text)
+{
+    if (text.empty() || text.size() > 18) // 18 digits cannot overflow
+        return -1;
+    long long size = 0;
+    for (char c : text)
+    {
+        if (c < '0' || c > '9')
+            return -1;
+        size = size * 10 + (c - '0');
+    }
+    return size;
+}
+
+RemoteFolderVerdict remoteFolderVerdict(const std::string &childRel)
+{
+    if (!isSafeRelativePath(childRel))
+        return REMOTE_FOLDER_SKIP;
+    int depth = 0;
+    for (char c : childRel)
+        if (c == '/')
+            depth++;
+    return depth > REMOTE_MAX_DEPTH ? REMOTE_FOLDER_TOO_DEEP : REMOTE_FOLDER_LIST;
 }
 
 WebDavMkcolResult webdavMkcolResult(int res, long status)

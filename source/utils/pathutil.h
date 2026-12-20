@@ -36,4 +36,9 @@ bool isSafeRelativePath(const std::string &relPath);
 // and Folder.<name>= compare path names in.
 std::string asciiLower(const std::string &s);
 
+// A name from a remote made safe to print before isSafeRelativePath() has
+// passed it: control characters (ESC, newline ...) become '?', so a server
+// cannot recolour the log or fake a line in it.
+std::string printableName(const std::string &name);
+
 #endif

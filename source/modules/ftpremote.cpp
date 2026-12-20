@@ -308,7 +308,7 @@ std::string FtpRemote::_tagFor(const std::string &path, long long *sizeOut)
     if (res != 0)
     {
         // The caller turns this into "upload failed" with nothing to explain it.
-        debugf("MDTM/SIZE failed for %s (%d)\n", path.c_str(), res);
+        debugf("MDTM/SIZE failed for %s (%d)\n", printableName(path).c_str(), res);
         return "";
     }
 
@@ -386,7 +386,20 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
     for (auto &dirName : ctx.dirs)
     {
         std::string childPath = dirPath.empty() ? dirName : dirPath + "/" + dirName;
-        if (!_listDir(childPath, prefix + "/" + dirName, filter, out))
+        std::string childRel = prefix + "/" + dirName;
+        RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
+        if (verdict == REMOTE_FOLDER_SKIP)
+        {
+            debugf("a folder with an unsafe name skipped\n");
+            continue;
+        }
+        if (verdict == REMOTE_FOLDER_TOO_DEEP)
+        {
+            printf("FTP: folders nested more than %d deep;\n  listing stopped.\n",
+                   REMOTE_MAX_DEPTH);
+            return false;
+        }
+        if (!_listDir(childPath, childRel, filter, out))
             return false;
     }
     return true;

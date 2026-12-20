@@ -6,6 +6,7 @@
 #include "framework.h"
 
 #include "../source/modules/remoteparse.h"
+#include "../source/utils/json.h"
 
 // ---------------------------------------------------------------------------
 // Dropbox list_folder
@@ -644,4 +645,56 @@ TEST(driverefresh, without_a_secret_it_is_3dsyncs_client_through_the_site)
     // A client ID left in the file without its secret changes nothing.
     CHECK_STR_EQ(driveRefreshRequest("id.apps", "", "1//0g", url), body);
     CHECK_STR_EQ(url, "https://3dsync.vllni.dev/api/google/token");
+}
+
+TEST(remoteparse, a_listed_size_is_plain_digits_or_unknown)
+{
+    CHECK_EQ(parseListedSize("0"), 0LL);
+    CHECK_EQ(parseListedSize("32768"), 32768LL);
+    CHECK_EQ(parseListedSize("999999999999999999"), 999999999999999999LL);
+    // Unknown, so the download is not checked against it: never a failure.
+    CHECK_EQ(parseListedSize(""), -1LL);
+    CHECK_EQ(parseListedSize("12kB"), -1LL);
+    CHECK_EQ(parseListedSize("-5"), -1LL);
+    CHECK_EQ(parseListedSize(" 12"), -1LL);
+    CHECK_EQ(parseListedSize("+12"), -1LL);
+    CHECK_EQ(parseListedSize("9999999999999999999999"), -1LL);
+}
+
+TEST(remoteparse, a_remote_folder_is_listed_only_when_safe_and_not_too_deep)
+{
+    CHECK_EQ((int)remoteFolderVerdict("/saves"), (int)REMOTE_FOLDER_LIST);
+    CHECK_EQ((int)remoteFolderVerdict("/saves/Game {EU}"), (int)REMOTE_FOLDER_LIST);
+    // Every file in these would be refused anyway; their names stay off the
+    // console.
+    CHECK_EQ((int)remoteFolderVerdict("/saves/\x1b[31mred"), (int)REMOTE_FOLDER_SKIP);
+    CHECK_EQ((int)remoteFolderVerdict("/saves/a\nSync complete."), (int)REMOTE_FOLDER_SKIP);
+    CHECK_EQ((int)remoteFolderVerdict("/saves/.."), (int)REMOTE_FOLDER_SKIP);
+    CHECK_EQ((int)remoteFolderVerdict("/x.3dsbak"), (int)REMOTE_FOLDER_SKIP);
+
+    std::string deep;
+    for (int i = 0; i < REMOTE_MAX_DEPTH; i++)
+        deep += "/d";
+    CHECK_EQ((int)remoteFolderVerdict(deep), (int)REMOTE_FOLDER_LIST);
+    CHECK_EQ((int)remoteFolderVerdict(deep + "/d"), (int)REMOTE_FOLDER_TOO_DEEP);
+}
+
+TEST(remoteparse, a_brace_in_a_drive_name_keeps_the_rest_of_its_object)
+{
+    // Drive's files.list shape.  Cut at the first '}', the md5Checksum and
+    // size the download is checked against would be lost.
+    std::string response =
+        "{\"nextPageToken\": \"p\", \"files\": ["
+        "{\"id\": \"1\", \"name\": \"a}b.sav\", \"md5Checksum\": \"abc\", \"size\": \"5\"},"
+        "{\"id\": \"2\", \"name\": \"c.sav\", \"size\": \"7\"}]}";
+    std::vector<std::string> objects;
+    jsonSplitArray(response, "files", objects);
+    CHECK_EQ(objects.size(), (size_t)2);
+    if (objects.size() == 2)
+    {
+        CHECK_STR_EQ(jsonString(objects[0], "name"), "a}b.sav");
+        CHECK_STR_EQ(jsonString(objects[0], "md5Checksum"), "abc");
+        CHECK_EQ(parseListedSize(jsonString(objects[0], "size")), 5LL);
+        CHECK_EQ(parseListedSize(jsonString(objects[1], "size")), 7LL);
+    }
 }

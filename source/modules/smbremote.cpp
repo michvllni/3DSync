@@ -277,7 +277,20 @@ bool SmbRemote::_listInto(const std::string &dirPath, const std::string &prefix,
     for (auto &sub : subdirs)
     {
         std::string childPath = dirPath.empty() ? sub : dirPath + "/" + sub;
-        if (!_listInto(childPath, prefix + "/" + sub, out))
+        std::string childRel = prefix + "/" + sub;
+        RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
+        if (verdict == REMOTE_FOLDER_SKIP)
+        {
+            debugf("a folder with an unsafe name skipped\n");
+            continue;
+        }
+        if (verdict == REMOTE_FOLDER_TOO_DEEP)
+        {
+            printf("SMB: folders nested more than %d deep;\n  listing stopped.\n",
+                   REMOTE_MAX_DEPTH);
+            return false;
+        }
+        if (!_listInto(childPath, childRel, out))
             return false;
     }
     return true;

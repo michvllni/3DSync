@@ -291,6 +291,18 @@ bool WebDavRemote::_listDepthOne(const std::string &root, const std::string &pre
 
         if (entry.isCollection)
         {
+            RemoteFolderVerdict verdict = remoteFolderVerdict(childRel);
+            if (verdict == REMOTE_FOLDER_SKIP)
+            {
+                debugf("a folder with an unsafe name skipped\n");
+                continue;
+            }
+            if (verdict == REMOTE_FOLDER_TOO_DEEP)
+            {
+                printf("WebDAV: folders nested more than %d deep;\n  listing stopped.\n",
+                       REMOTE_MAX_DEPTH);
+                return false;
+            }
             _collections.insert(normalizeRemotePath(childPath));
             if (!_listDepthOne(childPath, childRel, out))
                 return false;
