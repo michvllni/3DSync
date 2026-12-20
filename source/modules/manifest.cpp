@@ -223,6 +223,10 @@ bool Manifest::load()
 // card leaves the previous manifest whole rather than a truncated one.
 bool Manifest::save()
 {
+    // A swap earlier in this run that could neither move its file in nor
+    // put the old one back left the pair recoverInterruptedSave() reads;
+    // recovered first, so openTempFor() does not take the backup for stale.
+    recoverInterruptedSave();
     std::string tmpPath;
     FILE *fp = openTempFor(_path, tmpPath);
     if (!fp)

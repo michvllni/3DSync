@@ -46,6 +46,18 @@ FILE *openTempFor(const std::string &localPath, std::string &tmpPathOut)
 {
     mkparents(localPath);
     tmpPathOut = localPath + TEMP_SUFFIX;
+    // A backup beside a file that is not there is stale by now: the listing
+    // (or Manifest::load()) ran first and would have restored one left by a
+    // cut-off swap.  Left beside this new temp file, it would look like one,
+    // and a transfer cut off here would bring an old version back.
+    struct stat st = {};
+    std::string bakPath = localPath + BACKUP_SUFFIX;
+    if (stat(localPath.c_str(), &st) != 0 && stat(bakPath.c_str(), &st) == 0 && S_ISREG(st.st_mode))
+    {
+        debugf("removing a stale %s\n", bakPath.c_str());
+        if (remove(bakPath.c_str()) != 0)
+            debugErrno("removing the stale backup", bakPath);
+    }
     FILE *fp = fopen(tmpPathOut.c_str(), "wb");
     if (!fp)
         printf("Cannot create temp file %s: %s\n", tmpPathOut.c_str(), strerror(errno));

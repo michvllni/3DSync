@@ -443,3 +443,41 @@ TEST(manifest, a_backup_alone_is_not_brought_back)
     CHECK(!manifest.has("drive|/x"));
     CHECK(fileExists(file.path() + ".3dsbak"));
 }
+
+TEST(manifest, a_stale_backup_is_retired_by_the_first_save)
+{
+    ManifestFile file;
+    {
+        Manifest manifest(file.path());
+        manifest.set("drive|/x", makeEntry(1, 1, "t", "i"));
+        CHECK(manifest.save());
+    }
+    // Deleted to start afresh, beside a stale backup.  A first save cut off
+    // mid-write must not bring the old state back.
+    CHECK(rename(file.path().c_str(), (file.path() + ".3dsbak").c_str()) == 0);
+    Manifest manifest(file.path());
+    manifest.load();
+    manifest.set("drive|/y", makeEntry(2, 2, "u", "j"));
+    CHECK(manifest.save());
+    CHECK(!fileExists(file.path() + ".3dsbak"));
+    Manifest reloaded(file.path());
+    CHECK(reloaded.load());
+    CHECK(reloaded.has("drive|/y"));
+    CHECK(!reloaded.has("drive|/x"));
+}
+
+TEST(manifest, a_save_after_a_failed_swap_keeps_the_newer_state)
+{
+    ManifestFile file;
+    // A swap earlier in this run could neither move its copy in nor put the
+    // old one back: backup and complete new copy, no manifest.
+    cutOffSave(file, savedWith("drive|/new"));
+    Manifest manifest(file.path());
+    manifest.set("drive|/later", makeEntry(3, 3, "v", "k"));
+    CHECK(manifest.save());
+    CHECK(!fileExists(file.path() + ".3dsbak"));
+    CHECK(!fileExists(file.path() + ".3dstmp"));
+    Manifest reloaded(file.path());
+    CHECK(reloaded.load());
+    CHECK(reloaded.has("drive|/later"));
+}

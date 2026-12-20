@@ -248,6 +248,41 @@ TEST(fsutil, a_backup_in_upper_case_is_still_a_backup)
         CHECK_STR_EQ(files[0], "/a.sav");
 }
 
+TEST(fsutil, a_download_into_a_missing_file_retires_a_stale_backup)
+{
+    TempDir dir;
+    // The listing left this backup as stale, and the engine downloads the
+    // save again.  Cut off mid-download, the half temp file beside the backup
+    // would look like a cut-off swap and bring the old version back.
+    dir.write("/a.sav.3dsbak", "old");
+    std::string tmpPath;
+    FILE *fp = openTempFor(dir.path() + "/a.sav", tmpPath);
+    CHECK(fp != NULL);
+    if (fp)
+    {
+        fputs("half", fp);
+        fclose(fp);
+    }
+    CHECK(!dir.exists("/a.sav.3dsbak"));
+    CHECK(listLocalFiles(dir.path(), true).empty());
+    CHECK(!dir.exists("/a.sav"));
+}
+
+TEST(fsutil, a_download_over_an_existing_file_keeps_its_name_free)
+{
+    TempDir dir;
+    // With the file there, its backup is replaceLocalFile()'s to clear.
+    dir.write("/a.sav", "current");
+    dir.write("/a.sav.3dsbak", "stale");
+    std::string tmpPath;
+    FILE *fp = openTempFor(dir.path() + "/a.sav", tmpPath);
+    CHECK(fp != NULL);
+    if (fp)
+        fclose(fp);
+    CHECK(dir.exists("/a.sav.3dsbak"));
+    CHECK_STR_EQ(dir.read("/a.sav"), "current");
+}
+
 TEST(fsutil, a_parked_temp_file_is_never_restored)
 {
     TempDir dir;
