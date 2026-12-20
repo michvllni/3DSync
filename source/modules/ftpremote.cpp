@@ -169,13 +169,13 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
                     printf("  over TLS: TLS=try allows plaintext\n");
                     printf("  (the files are then unprotected).\n");
                 }
-                else if (_tls == FTP_TLS_TRY && !_password.empty() && !_tlsDropped)
+                else if (_tls == FTP_TLS_TRY && !_password.empty())
                 {
                     // Not retried in plaintext: with a password this may be
                     // a real account named "ftp" (ftpShouldRetryWithoutTls()).
-                    printf("  It was not retried without TLS, since\n");
-                    printf("  a Password is set: leave it empty for\n");
-                    printf("  an anonymous login.\n");
+                    printf("  If it refuses anonymous logins over\n");
+                    printf("  TLS: only with Password empty does\n");
+                    printf("  TLS=try retry without it.\n");
                 }
             }
             else

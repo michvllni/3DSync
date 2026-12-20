@@ -273,3 +273,8 @@ test('TLS=try with a named FTP user is reported, anonymous is not', () => {
     assert.equal(tryProblems.length, 1);
     assert.match(tryProblems[0], /^FTP /);
 });
+
+test('TLS=try with "ftp" and a password is reported too', () => {
+    let { report } = IniFile.fromIni('[FTP]\nHost=h\nUser=ftp\nPassword=s3cret\nTLS=try\n');
+    assert.equal(report.problems.filter((p) => /TLS=try/.test(p)).length, 1);
+});
