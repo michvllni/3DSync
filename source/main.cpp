@@ -207,7 +207,7 @@ static void offerLogSave()
 // Kept to the console's 50 columns.  The URL is the issue tracker rather than
 // the repository root: someone reading this is being asked to report something.
 // ---------------------------------------------------------------------------
-static const char *ISSUES_URL = "github.com/vllni/3DSync/issues";
+static const char *ISSUES_URL = "github.com/michvllni/3DSync/issues";
 
 static void printExperimentalNotice(const char *backendName)
 {

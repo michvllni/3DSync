@@ -12,7 +12,7 @@ Homebrew for the Nintendo 3DS/2DS family that synchronises saves and files with 
 
 Every backend has synced from a real 3DS against real servers. Keep a backup
 of your saves all the same, and please report anything that goes wrong at
-[github.com/vllni/3DSync/issues](https://github.com/vllni/3DSync/issues).
+[github.com/michvllni/3DSync/issues](https://github.com/michvllni/3DSync/issues).
 
 Full credit to [Kyraminol](https://github.com/Kyraminol) for the original project. Extended by michvllni with Google Drive support, refresh-token auth, and full bidirectional sync.
 
@@ -93,12 +93,12 @@ when an update is available. Earlier versions stay listed as
 
 ### FBI
 
-Every [release](https://github.com/vllni/3DSync/releases) carries a QR code
+Every [release](https://github.com/michvllni/3DSync/releases) carries a QR code
 for its `.cia`. In FBI, choose **Remote Install → Scan QR Code** and scan it.
 
 ### By hand
 
-Download from the [latest release](https://github.com/vllni/3DSync/releases/latest):
+Download from the [latest release](https://github.com/michvllni/3DSync/releases/latest):
 
 - `3DSync-<version>.cia` — copy it to the SD card and install it with FBI.
 - `3DSync-<version>.3dsx` — copy it to `/3ds/3DSync/3DSync.3dsx` and launch it
@@ -597,7 +597,7 @@ Debug mode prints:
   that was truncated by an interrupted write, a hash that could not be computed
 
 Passwords, tokens and OAuth secrets are replaced with `<redacted>`, so the
-output is safe to attach to a [bug report](https://github.com/vllni/3DSync/issues).
+output is safe to attach to a [bug report](https://github.com/michvllni/3DSync/issues).
 The rest is not filtered — a debug run prints one line per file examined. The
 log on the top screen can be scrolled back while the run is going (see
 [Controls](#controls)), but for a bug report a file beats a photo.

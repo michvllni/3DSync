@@ -9,7 +9,7 @@ permissions:
   packages: read
 
 env:
-  BUILD_IMAGE: ghcr.io/vllni/3dsync-devcontainer:latest
+  BUILD_IMAGE: ghcr.io/michvllni/3dsync-devcontainer:latest
 
 jobs:
   # The app prints the version from source/version.h and the assets are named
