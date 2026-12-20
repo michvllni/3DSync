@@ -170,6 +170,13 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
             debugf("  stopped by START: %s\n", _curl.getURL().c_str());
             return curlRes;
         }
+        std::string refusedTo;
+        if (_curl.redirectRefused(curlRes, refusedTo))
+        {
+            Curl::printRedirectRefused(displayName(), refusedTo);
+            _fatalError = true;
+            return curlRes;
+        }
         if (Curl::isCertificateError(curlRes))
         {
             _curl.printCertificateHelp(displayName().c_str(), curlRes, false);

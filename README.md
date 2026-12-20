@@ -196,6 +196,7 @@ Mode=passive              ; passive | active
 PinnedKey=                ; optional, see "Server certificates"
 CACert=                   ; optional, see "Server certificates"
 VerifyTLS=                ; optional, false: don't check the certificate
+MinTLS=                   ; optional, 1.1 or 1.0 for a server without TLS 1.2
 ```
 
 `TLS=try` (the default) encrypts the session when the server offers `AUTH TLS`
@@ -233,6 +234,7 @@ Password=<app password>
 PinnedKey=                ; optional, see "Server certificates"
 CACert=                   ; optional, see "Server certificates"
 VerifyTLS=                ; optional, false: don't check the certificate
+MinTLS=                   ; optional, 1.1 or 1.0 for a server without TLS 1.2
 ```
 
 Works with Nextcloud/ownCloud and any NAS with WebDAV enabled. Use an app
@@ -279,6 +281,14 @@ check stops that remote with an explanation instead of connecting anyway.
   the remote is left out until it is fixed; it never falls back to not
   checking. With both, `PinnedKey=` alone decides. Either one overrides
   `VerifyTLS=false`.
+- **TLS 1.2 or newer** is required of every server. A WebDAV or FTP server that
+  offers nothing newer than TLS 1.0 or 1.1 (an old NAS) can be allowed with
+  `MinTLS=1.1` or `MinTLS=1.0` in its section; these old versions are no longer
+  considered safe, so update the server if you can. Any other value is
+  reported at startup and TLS 1.2 stays required. TLS 1.3 is not available
+  yet: the TLS library 3DSync is built with does not support it.
+- **A redirect never leaves HTTPS.** A server reached over `https://` may only
+  redirect to another `https://` address.
 
 ### Several remotes
 
@@ -335,7 +345,7 @@ that remote as new, so its first sync compares every file again.
 On startup 3DSync checks the file, and if something is wrong it lists every
 problem, with what to do, before the main menu: a remote missing a setting
 (`[SMB]` without `Share=`), a remote with no login, a misspelled remote type, a
-`Role=`, `Only=`, `TLS=`, `VerifyTLS=`, `PinnedKey=` or `CACert=` that does
+`Role=`, `Only=`, `TLS=`, `VerifyTLS=`, `MinTLS=`, `PinnedKey=` or `CACert=` that does
 not make sense, a
 `[Filter]` line naming no configured path, a password sealed on another
 console, a credential that could not be sealed (written on more than one line,

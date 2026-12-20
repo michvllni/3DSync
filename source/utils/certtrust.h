@@ -30,6 +30,10 @@ struct TlsTrust
     std::vector<std::string> pinnedKeys;
     // DER certificates that replace the public roots for this remote.
     std::vector<std::string> caCerts;
+    // The oldest TLS version accepted: 12 for 1.2 (the default), 11 or 10.
+    // Older only for MinTLS= on a WebDAV or FTP remote (an old NAS).  1.3 is
+    // not offered: mbedTLS 2.28 cannot speak it.
+    int minTls = 12;
 };
 
 // PinnedKey=: hashes separated by commas, each 64 hex digits (any case,
