@@ -43,6 +43,7 @@ public:
 private:
     std::string _path;
     std::map<std::string, ManifestEntry> _entries;
+    void recoverInterruptedSave();
     bool _dirty;
 };
 

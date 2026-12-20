@@ -214,6 +214,40 @@ TEST(fsutil, a_backup_beside_a_comparison_copy_is_restored)
     CHECK_STR_EQ(dir.read("/a.sav"), "last good");
 }
 
+TEST(fsutil, a_folder_named_like_a_temp_file_proves_no_swap)
+{
+    TempDir dir;
+    // Only a regular <name>.3dstmp is a transfer in flight.
+    dir.write("/a.sav.3dsbak", "old");
+    dir.write("/a.sav.3dstmp/x", "y");
+    std::vector<std::string> files = listLocalFiles(dir.path(), true);
+    CHECK(std::find(files.begin(), files.end(), "/a.sav") == files.end());
+    CHECK(!dir.exists("/a.sav"));
+    CHECK(dir.exists("/a.sav.3dsbak"));
+}
+
+TEST(fsutil, only_a_temp_file_into_the_same_name_counts)
+{
+    TempDir dir;
+    // a.savX.3dstmp and a.sav.compareX.3dstmp go elsewhere, not into a.sav.
+    dir.write("/a.sav.3dsbak", "old");
+    dir.write("/a.savX.3dstmp", "y");
+    dir.write("/a.sav.compareX.3dstmp", "z");
+    CHECK(listLocalFiles(dir.path(), true).empty());
+    CHECK(!dir.exists("/a.sav"));
+}
+
+TEST(fsutil, a_backup_in_upper_case_is_still_a_backup)
+{
+    TempDir dir;
+    dir.write("/a.sav", "current");
+    dir.write("/a.sav.3DSBAK", "older");
+    std::vector<std::string> files = listLocalFiles(dir.path(), true);
+    CHECK_EQ(files.size(), (size_t)1);
+    if (files.size() == 1)
+        CHECK_STR_EQ(files[0], "/a.sav");
+}
+
 TEST(fsutil, a_parked_temp_file_is_never_restored)
 {
     TempDir dir;

@@ -364,7 +364,70 @@ TEST(manifest, a_removal_counts_as_a_change)
     CHECK(file.readRaw().find("drive|/x") == std::string::npos);
 }
 
-TEST(manifest, a_save_cut_short_is_recovered_from_its_backup)
+// What save() leaves when cut off between parking the old manifest and moving
+// the new one in: the old one as .3dsbak, the new one, already closed, as
+// .3dstmp.
+static void cutOffSave(const ManifestFile &file, const std::string &newer)
+{
+    {
+        Manifest manifest(file.path());
+        manifest.set("drive|/old", makeEntry(1, 1, "t", "i"));
+        CHECK(manifest.save());
+    }
+    CHECK(rename(file.path().c_str(), (file.path() + ".3dsbak").c_str()) == 0);
+    FILE *fp = fopen((file.path() + ".3dstmp").c_str(), "w");
+    CHECK(fp != NULL);
+    if (fp)
+    {
+        fwrite(newer.data(), 1, newer.size(), fp);
+        fclose(fp);
+    }
+}
+
+static std::string savedWith(const char *key)
+{
+    ManifestFile scratch;
+    Manifest manifest(scratch.path());
+    manifest.set(key, makeEntry(2, 2, "u", "j"));
+    if (!manifest.save())
+        return "";
+    return scratch.readRaw();
+}
+
+static bool fileExists(const std::string &path)
+{
+    FILE *fp = fopen(path.c_str(), "r");
+    if (fp)
+        fclose(fp);
+    return fp != NULL;
+}
+
+TEST(manifest, a_save_cut_short_is_recovered_from_the_new_copy)
+{
+    ManifestFile file;
+    cutOffSave(file, savedWith("drive|/new"));
+    Manifest manifest(file.path());
+    CHECK(manifest.load());
+    CHECK(manifest.has("drive|/new"));
+    CHECK(!manifest.has("drive|/old"));
+    CHECK(!fileExists(file.path() + ".3dstmp"));
+    CHECK(!fileExists(file.path() + ".3dsbak"));
+}
+
+TEST(manifest, a_truncated_new_copy_falls_back_to_the_backup)
+{
+    ManifestFile file;
+    std::string whole = savedWith("drive|/new");
+    cutOffSave(file, whole.substr(0, whole.size() / 2));
+    Manifest manifest(file.path());
+    CHECK(manifest.load());
+    CHECK(manifest.has("drive|/old"));
+    CHECK(!manifest.has("drive|/new"));
+    CHECK(!fileExists(file.path() + ".3dstmp"));
+    CHECK(!fileExists(file.path() + ".3dsbak"));
+}
+
+TEST(manifest, a_backup_alone_is_not_brought_back)
 {
     ManifestFile file;
     {
@@ -372,10 +435,11 @@ TEST(manifest, a_save_cut_short_is_recovered_from_its_backup)
         manifest.set("drive|/x", makeEntry(1, 1, "t", "i"));
         CHECK(manifest.save());
     }
-    // Power lost between parking the manifest and moving the new one in.
+    // No temp file, so no save was cut off: the manifest was deleted, perhaps
+    // to start afresh.
     CHECK(rename(file.path().c_str(), (file.path() + ".3dsbak").c_str()) == 0);
     Manifest manifest(file.path());
-    CHECK(manifest.load());
-    CHECK(manifest.has("drive|/x"));
-    CHECK(fopen((file.path() + ".3dsbak").c_str(), "r") == NULL);
+    manifest.load();
+    CHECK(!manifest.has("drive|/x"));
+    CHECK(fileExists(file.path() + ".3dsbak"));
 }

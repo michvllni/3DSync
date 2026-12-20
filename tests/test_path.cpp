@@ -87,3 +87,24 @@ TEST(path, both_kinds_of_leftover_are_recognised)
     CHECK(!isTransferLeftover(".3dsbak"));
     CHECK(!isTempTransferName("/a.sav.3dsbak"));
 }
+
+TEST(path, leftover_suffixes_ignore_case_as_fat_does)
+{
+    // On the SD card "a.sav.3DSBAK" is the same name as "a.sav.3dsbak".
+    CHECK(isTransferLeftover("/a.sav.3DSBAK"));
+    CHECK(isTransferLeftover("/a.sav.3DsTmP"));
+    CHECK(isTempTransferName("/a.sav.3DSTMP"));
+    CHECK(!isTempTransferName("/a.sav.3DSBAK"));
+}
+
+TEST(path, refuses_segments_fat_would_change_or_a_swap_would_trip_on)
+{
+    // FAT drops a trailing dot or space: "x.3dsbak." would land as a backup.
+    CHECK(!isSafeRelativePath("/x.3dsbak."));
+    CHECK(!isSafeRelativePath("/Game./main"));
+    CHECK(!isSafeRelativePath("/Game /main"));
+    // A leftover's name, as a file or as a folder on the way to one.
+    CHECK(!isSafeRelativePath("/main.3dsbak/x"));
+    CHECK(!isSafeRelativePath("/main.3DSTMP"));
+    CHECK(isSafeRelativePath("/Game.v2/main"));
+}

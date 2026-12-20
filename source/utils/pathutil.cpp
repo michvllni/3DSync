@@ -24,13 +24,15 @@ std::string normalizeRemotePath(const std::string &path, bool leadingSlash)
     return out;
 }
 
+// Ignoring ASCII case: the SD card is FAT, where "a.3DSBAK" is "a.3dsbak".
 static bool hasSuffix(const std::string &path, const char *suffix)
 {
     size_t suffixLen = 0;
     while (suffix[suffixLen] != '\0')
         suffixLen++;
-    return path.size() > suffixLen &&
-           path.compare(path.size() - suffixLen, suffixLen, suffix) == 0;
+    if (path.size() <= suffixLen)
+        return false;
+    return asciiLower(path.substr(path.size() - suffixLen)) == suffix;
 }
 
 bool isTempTransferName(const std::string &path)
@@ -55,6 +57,12 @@ bool isSafeRelativePath(const std::string &relPath)
             end = relPath.size();
         std::string segment = relPath.substr(start, end - start);
         if (segment.empty() || segment == "." || segment == "..")
+            return false;
+        // FAT drops a trailing dot or space, so "x.3dsbak." would land as
+        // "x.3dsbak"; and a leftover's name is never a folder on the way to
+        // a save either (a folder "save.sav.3dsbak" would block its swaps).
+        char last = segment[segment.size() - 1];
+        if (last == '.' || last == ' ' || isTransferLeftover(segment))
             return false;
         start = end + 1;
     }

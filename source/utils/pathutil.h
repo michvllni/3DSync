@@ -16,6 +16,7 @@ extern const char *BACKUP_SUFFIX;
 std::string normalizeRemotePath(const std::string &path, bool leadingSlash = false);
 
 // True if the path names one of our in-flight transfers, which listings skip.
+// Both this and isTransferLeftover() ignore ASCII case, as FAT does.
 bool isTempTransferName(const std::string &path);
 
 // True for either kind of leftover 3DSync makes: an in-flight transfer

@@ -11,12 +11,6 @@
 #include <vector>
 
 
-static bool endsWith(const std::string &s, const char *suffix)
-{
-    size_t n = strlen(suffix);
-    return s.size() > n && s.compare(s.size() - n, n, suffix) == 0;
-}
-
 
 // EEXIST is the normal outcome for every component but the last, so only other
 // errors are worth a word.  They are worth one: a write-protected or full SD
@@ -72,7 +66,7 @@ bool replaceLocalFile(const std::string &tmpPath, const std::string &localPath)
         // but could not remove it.  FAT's rename() never overwrites, so left
         // there it would fail this swap and every later one.
         struct stat bak = {};
-        if (stat(bakPath.c_str(), &bak) == 0)
+        if (stat(bakPath.c_str(), &bak) == 0 && S_ISREG(bak.st_mode))
         {
             debugf("removing a stale %s\n", bakPath.c_str());
             if (remove(bakPath.c_str()) != 0)
@@ -89,7 +83,14 @@ bool replaceLocalFile(const std::string &tmpPath, const std::string &localPath)
         // Losing the backup would lose the save, so this one is loud even in a
         // quiet run.
         if (hadExisting && rename(bakPath.c_str(), localPath.c_str()) != 0)
+        {
+            // Keep the new copy too: a backup beside its .3dstmp is what a
+            // cut-off swap looks like, which the next listing and
+            // Manifest::load() know how to recover.  A backup alone they
+            // take for stale and leave.
             printf("The previous version is left as %s\n", bakPath.c_str());
+            return false;
+        }
         remove(tmpPath.c_str());
         return false;
     }
@@ -102,13 +103,30 @@ bool replaceLocalFile(const std::string &tmpPath, const std::string &localPath)
 }
 
 // Whether one of names is a transfer into origName still in flight: the
-// <name>.3dstmp of a download, or a comparison copy <name>.compare<n>.3dstmp.
-static bool hasPendingTemp(const std::vector<std::string> &names, const std::string &origName)
+// <name>.3dstmp of a download, or a comparison copy <name>.compare<n>.3dstmp,
+// and a regular file (a folder of that name proves nothing).
+static bool hasPendingTemp(const std::string &dirPath, const std::vector<std::string> &names,
+                           const std::string &origName)
 {
+    std::string orig = asciiLower(origName);
     for (auto &n : names)
-        if (n.size() > origName.size() && n.compare(0, origName.size(), origName) == 0 &&
-            n[origName.size()] == '.' && isTempTransferName(n))
+    {
+        std::string lower = asciiLower(n);
+        if (lower.size() <= orig.size() || lower.compare(0, orig.size(), orig) != 0 ||
+            !isTempTransferName(lower))
+            continue;
+        std::string middle = lower.substr(orig.size(), lower.size() - orig.size() - strlen(TEMP_SUFFIX));
+        bool shape = middle.empty();
+        if (!shape && middle.compare(0, 8, ".compare") == 0 && middle.size() > 8)
+        {
+            shape = true;
+            for (size_t i = 8; i < middle.size(); i++)
+                shape = shape && middle[i] >= '0' && middle[i] <= '9';
+        }
+        struct stat st = {};
+        if (shape && stat((dirPath + "/" + n).c_str(), &st) == 0 && S_ISREG(st.st_mode))
             return true;
+    }
     return false;
 }
 
@@ -157,7 +175,7 @@ static void listInto(const std::string &base, const std::string &rel, bool recur
             debugf("skipping %s, left by an interrupted download\n", childPath.c_str());
             continue;
         }
-        if (endsWith(name, BACKUP_SUFFIX))
+        if (isTransferLeftover(name)) // a .3dsbak, any case
         {
             std::string origName = name.substr(0, name.size() - strlen(BACKUP_SUFFIX));
             std::string origRel = childRel.substr(0, childRel.size() - strlen(BACKUP_SUFFIX));
@@ -173,7 +191,7 @@ static void listInto(const std::string &base, const std::string &rel, bool recur
             // backup alone is stale — its save was deleted since — and
             // bringing it back would push an old version to every remote.
             // Nor is a parked temp file ever a save.
-            if (isTempTransferName(origName) || !hasPendingTemp(names, origName))
+            if (isTempTransferName(origName) || !hasPendingTemp(dirPath, names, origName))
             {
                 debugf("skipping %s, a stale backup\n", childPath.c_str());
                 continue;
@@ -245,9 +263,10 @@ bool finishDownload(FILE *fp, const std::string &tmpPath, const std::string &loc
     if (!problem && check.expectedSize >= 0 && check.received >= 0 &&
         check.received != check.expectedSize)
     {
-        // Also what a file changed on the server since it was listed looks
-        // like; the next sync lists it again.
-        problem = "incomplete";
+        // Usually a file changed on the server since it was listed (the
+        // next sync lists it again); else a server that ended the stream
+        // early, or lists a size it does not serve.
+        problem = "changed since listed?";
         debugf("%s: %lld bytes received, the listing said %lld\n", tmpPath.c_str(),
                check.received, check.expectedSize);
     }
