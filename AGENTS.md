@@ -447,6 +447,7 @@ The logo is the "3DSYNC" wordmark in a cloud with an up and a down arrow; the ic
 | `meta/icon_3ds.png` | 48 × 48 | HOME Menu and Homebrew Launcher icon; bannertool makes the 24 × 24 one; `pages.yml` builds the Universal-Updater icon sheet from it |
 | `docs/favicon.svg`, `favicon.ico` (16/32/48) | | site favicon |
 | `docs/apple-touch-icon.png` | 180 × 180, opaque | iOS home screen (it fills transparency with black) |
+| `meta/dropbox_icon_64.png`, `meta/dropbox_icon_256.png` | 64 × 64, 256 × 256, opaque | Dropbox App Console app icon (`docs/favicon.svg` without its rounded corners) |
 
 **The banner stays a flat PNG.** An animated 3D banner (a CGFX built from glTF with pycgfx, following 3dsDL's rules for rigid animation, named mesh nodes and resolvable name lookups) passed every check off-console and still crashed the system on a real 3DS as soon as 3DSync was selected. Do not try again without a way to test on hardware that does not cost the user a crashed console.
 
