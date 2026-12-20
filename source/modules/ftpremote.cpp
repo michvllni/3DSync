@@ -159,23 +159,32 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
             {
                 // No User= in the INI means "anonymous": telling this user to
                 // check a User and Password they never set says nothing.
-                printf("  The server refused an anonymous login.\n");
-                printf("  Set User and Password if it needs one.\n");
-                if (_tls == FTP_TLS_REQUIRE)
+                if (_password.empty())
+                {
+                    printf("  The server refused an anonymous login.\n");
+                    printf("  Set User and Password if it needs an\n");
+                    printf("  account.\n");
+                }
+                else
+                {
+                    // "ftp"/"anonymous" with a password: a real account by
+                    // that name, or an anonymous login given a password it
+                    // does not need.  Not retried in plaintext either way
+                    // (ftpShouldRetryWithoutTls()).
+                    printf("  The server refused \"%s\".\n",
+                           printableName(_user).c_str());
+                    printf("  For an account, check the Password.\n");
+                    printf("  For an anonymous login, remove it.\n");
+                }
+                if (_tls != FTP_TLS_NONE && !_tlsDropped)
                 {
                     // Stock vsftpd: "530 Anonymous sessions may not use
-                    // encryption".  TLS=try reconnects without it.
+                    // encryption".  TLS=try with no Password reconnects
+                    // without it.
                     printf("  Some servers refuse anonymous logins\n");
-                    printf("  over TLS: TLS=try allows plaintext\n");
-                    printf("  (the files are then unprotected).\n");
-                }
-                else if (_tls == FTP_TLS_TRY && !_password.empty())
-                {
-                    // Not retried in plaintext: with a password this may be
-                    // a real account named "ftp" (ftpShouldRetryWithoutTls()).
-                    printf("  If it refuses anonymous logins over\n");
-                    printf("  TLS: only with Password empty does\n");
-                    printf("  TLS=try retry without it.\n");
+                    printf("  over TLS: TLS=try with no Password\n");
+                    printf("  allows plaintext (the files are then\n");
+                    printf("  unprotected).\n");
                 }
             }
             else

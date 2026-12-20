@@ -815,3 +815,37 @@ TEST(remoteparse, a_brace_in_a_drive_name_keeps_the_rest_of_its_object)
         CHECK_EQ(parseListedSize(jsonString(objects[1], "size")), 7LL);
     }
 }
+
+// ---------------------------------------------------------------------------
+// A token request that fails is blamed on the token only when the server
+// said so; no answer at all is the network.
+
+TEST(tokenfailure, no_answer_is_the_network)
+{
+    CHECK_EQ(classifyTokenFailure(0, false), TOKEN_UNREACHABLE);
+}
+
+TEST(tokenfailure, start_wins)
+{
+    CHECK_EQ(classifyTokenFailure(0, true), TOKEN_CANCELLED);
+    CHECK_EQ(classifyTokenFailure(401, true), TOKEN_CANCELLED);
+}
+
+TEST(tokenfailure, a_400_or_401_rejects_the_token)
+{
+    CHECK_EQ(classifyTokenFailure(400, false), TOKEN_REJECTED);
+    CHECK_EQ(classifyTokenFailure(401, false), TOKEN_REJECTED);
+}
+
+TEST(tokenfailure, server_errors_are_the_server)
+{
+    CHECK_EQ(classifyTokenFailure(429, false), TOKEN_SERVER);
+    CHECK_EQ(classifyTokenFailure(500, false), TOKEN_SERVER);
+    CHECK_EQ(classifyTokenFailure(503, false), TOKEN_SERVER);
+}
+
+TEST(tokenfailure, anything_else_is_other)
+{
+    CHECK_EQ(classifyTokenFailure(403, false), TOKEN_OTHER);
+    CHECK_EQ(classifyTokenFailure(404, false), TOKEN_OTHER);
+}
