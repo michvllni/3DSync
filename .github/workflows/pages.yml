@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILD_IMAGE: ghcr.io/vllni/3dsync-devcontainer:latest
+  BUILD_IMAGE: ghcr.io/michvllni/3dsync-devcontainer:latest
 
 jobs:
   # A release event runs with GITHUB_REF set to the tag.  Re-dispatch on main

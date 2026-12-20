@@ -9,7 +9,7 @@ permissions:
   packages: read
 
 env:
-  BUILD_IMAGE: ghcr.io/vllni/3dsync-devcontainer:latest
+  BUILD_IMAGE: ghcr.io/michvllni/3dsync-devcontainer:latest
 
 jobs:
   # The unit tests build for the host, not the 3DS: the logic they cover is kept

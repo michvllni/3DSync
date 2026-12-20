@@ -1,4 +1,10 @@
-FROM docker.io/devkitpro/devkitarm:latest AS tools-builder
+# devkitPro's image already carries 3ds-dev and the portlibs 3DSync needs
+# (3ds-curl, 3ds-mbedtls, 3ds-zlib), so nothing here runs dkp-pacman: its
+# package server bans CI infrastructure that installs per build and asks CI
+# to use these images (devkitPro/pacman#31), and GitHub's runners got 403.
+# Pinned by digest, like libsmb2 and mcp-azahar: a new toolchain comes in
+# by changing this digest (all three stages), never by itself.
+FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 AS tools-builder
 
 # Build dependencies used only for bannertool and makerom.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -20,11 +26,9 @@ RUN git clone --depth=1 https://github.com/3DSGuy/Project_CTR.git /tmp/Project_C
 # libsmb2 provides the SMB2/SMB3 client for the [SMB] remote.  devkitPro ships
 # no package for it, so it is cross-compiled here and dropped into portlibs.
 # Pinned to a commit so an image rebuild cannot silently change the library.
-FROM docker.io/devkitpro/devkitarm:latest AS smb2-builder
+FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5 AS smb2-builder
 
 ARG LIBSMB2_REF=3f265f98ac232cbb1396594f13c1b5552a77945c
-
-RUN dkp-pacman -Sy --noconfirm 3ds-dev && dkp-pacman -Scc --noconfirm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
@@ -54,15 +58,7 @@ RUN git clone https://github.com/sahlberg/libsmb2.git /tmp/libsmb2 \
 # 0.1.1 or later: testinfra/emulator/run.sh needs launch --sdmc.
 FROM ghcr.io/michvllni/mcp-azahar:0.1.1@sha256:17f283a0083966f4eef5eb0de016d52f2e5e16b1a1cbc203b56d792d1d3f845a AS mcp-azahar
 
-FROM docker.io/devkitpro/devkitarm:latest
-
-# Install 3DS development tools and required portlibs
-RUN dkp-pacman -Sy --noconfirm \
-    3ds-dev \
-    3ds-curl \
-    3ds-mbedtls \
-    3ds-zlib \
-    && dkp-pacman -Scc --noconfirm
+FROM docker.io/devkitpro/devkitarm:latest@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
 
 # Install runtime utilities used by Codespaces and the Makefile.  smbclient
 # reads and writes the devcontainer's SMB test server (testinfra/), to set up
