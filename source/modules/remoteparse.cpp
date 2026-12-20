@@ -233,9 +233,10 @@ bool smbShouldProbe(long long lastActivity, long long now, bool lastRequestFaile
            now - lastActivity >= SMB_IDLE_PROBE_SECONDS;
 }
 
-bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user, bool loginDenied)
+bool ftpShouldRetryWithoutTls(FtpTlsMode mode, const std::string &user,
+                              const std::string &password, bool loginDenied)
 {
-    return loginDenied && mode == FTP_TLS_TRY && isAnonymousFtpUser(user);
+    return loginDenied && mode == FTP_TLS_TRY && isAnonymousFtpUser(user) && password.empty();
 }
 
 FtpRefusalOutcome ftpRefusalOutcome(FtpRequest request, FtpPathRefusal refusal)
