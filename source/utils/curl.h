@@ -42,6 +42,10 @@ public:
     // Not a certificate error, not a cancelled transfer, not a local one
     // such as a full SD card.
     static bool isConnectionError(int curlCode);
+    // The last perform() stopped because the response passed the in-memory
+    // cap (see _write_callback): the same request would stop again, so it is
+    // not retried.
+    bool responseTooLarge() const { return _responseTooLarge; }
     // The server refused the TLS handshake: no version as new as MinTLS=
     // (default 1.2) allows ("not within min/max boundaries"), or a fatal
     // alert during the handshake, which is how OpenSSL says the same (and
@@ -141,6 +145,7 @@ private:
     std::string _postData;
     std::string _userPassword;
     std::string _responseData;
+    bool _responseTooLarge = false;
     std::string _rawHeaders;
     // Kept so a failure can say which request failed: libcurl will not hand
     // back the URL once the handle has been reset.

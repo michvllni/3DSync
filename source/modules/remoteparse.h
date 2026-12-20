@@ -51,9 +51,13 @@ struct DavEntry
 
 // Parse a multistatus body.  rootHref is the listing root as the server spells
 // it in hrefs (path only, trailing slash), used to make paths relative; the
-// root's own entry is skipped, as is anything outside it.
-void parseDavResponses(const std::string &xml, const std::string &rootHref,
-                       std::vector<DavEntry> &out);
+// root's own entry is skipped, as is anything outside it.  hrefs are
+// XML-unescaped, then percent-decoded.  Returns how many <response>s lay
+// under rootHref, the root's own included: 0 for a listing whose hrefs
+// matched nothing.
+// firstHref, if given, gets the first href seen, decoded, for a message.
+int parseDavResponses(const std::string &xml, const std::string &rootHref,
+                      std::vector<DavEntry> &out, std::string *firstHref = NULL);
 
 // The change tag of the resource a Depth: 0 PROPFIND was sent to — the first
 // <response>, which parseDavResponses() skips as "the root itself".  Computed
@@ -83,7 +87,7 @@ enum WebDavStatusAction
 {
     WEBDAV_STATUS_OK,         // 2xx
     WEBDAV_STATUS_EXPECTED,   // a status the caller handles: returned, not announced
-    WEBDAV_STATUS_AUTH_FATAL, // 401/403 the caller did not expect: a refused login
+    WEBDAV_STATUS_AUTH_FATAL, // 401, or 403 while connecting: a refused login
     WEBDAV_STATUS_RETRY,      // 429 or 5xx with attempts left: wait and try again
     WEBDAV_STATUS_ERROR       // anything else: announced, returned, not fatal
 };
@@ -91,8 +95,11 @@ enum WebDavStatusAction
 // expectedStatus as _performWithRetry() takes it: 0 for none, a status, or
 // WEBDAV_EXPECT_DEPTH_REFUSAL.  The expected check comes before the login
 // check, so a 403 the caller asked about is never read as a refused login,
-// and before the busy retry, so a 507 is not waited out twice.
-WebDavStatusAction webdavStatusAction(long status, long expectedStatus, bool attemptsLeft);
+// and before the busy retry, so a 507 is not waited out twice.  A 403 ends
+// the remote only while connecting (forbiddenIsFatal): after that it is one
+// forbidden file or folder, an error for that one alone.
+WebDavStatusAction webdavStatusAction(long status, long expectedStatus, bool attemptsLeft,
+                                      bool forbiddenIsFatal = true);
 
 // PROPFIND with Depth: infinity is optional for a server (RFC 4918, 9.1).
 // Stock Apache mod_dav (DavDepthInfinity Off, its default) and many NAS

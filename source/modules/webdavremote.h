@@ -48,6 +48,7 @@ private:
     bool _fatalError;
     RemoteListLimits _limits; // reset by each list()
     bool _noInfiniteDepth; // set once a server rejects Depth: infinity
+    bool _connecting;      // in connect(): a 403 there is a refused login
     ConnectionFailures _connectionFailures; // see remoteparse.h
     // CURLAUTH_ANY until the server's first 401 says which methods it takes;
     // CURLAUTH_BASIC from then on if Basic is the only one, so the

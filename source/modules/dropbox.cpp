@@ -239,6 +239,9 @@ int Dropbox::_performWithRetry(FILE *uploadFile, long expectedStatus)
             _fatalError = true;
             return curlRes;
         }
+        // Past the in-memory cap: it would stop there again (curl.cpp says so).
+        if (_curl.responseTooLarge())
+            return curlRes;
         // Network-level failure (timeout, DNS, TLS, …)
         if (curlRes != 0)
         {
@@ -433,8 +436,10 @@ bool Dropbox::list(const std::string &root, const ExtensionFilter &filter,
             if (_fatalError)
                 return false;
             // 409 path/not_found: nothing has been uploaded here yet.  It is
-            // also what a wrong Path= looks like, so say which it was.
-            if (res == 409)
+            // also what a wrong Path= looks like, so say which it was.  Only
+            // on the first page: a 409 on list_folder/continue (an expired
+            // cursor, a reset) leaves the listing incomplete.
+            if (res == 409 && endpoint.find("/continue") == std::string::npos)
             {
                 debugf("list_folder 409 for \"%s\" — treated as an empty "
                        "folder\n", root.c_str());
@@ -459,8 +464,10 @@ bool Dropbox::list(const std::string &root, const ExtensionFilter &filter,
         std::string cursor = jsonString(response, "cursor");
         if (cursor.empty())
         {
+            // More pages that cannot be fetched: an incomplete listing would
+            // upload the rest again and decide conflicts on half the facts.
             printf("Dropbox: has_more set but no cursor returned\n");
-            break;
+            return false;
         }
         body = "{\"cursor\":\"" + jsonEscape(cursor) + "\"}";
         endpoint = "https://api.dropboxapi.com/2/files/list_folder/continue";

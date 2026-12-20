@@ -84,7 +84,8 @@ private:
                   const ExtensionFilter &filter, std::map<std::string, RemoteFileInfo> &out);
     // MDTM + SIZE for one file, as "<size>:<mtime>".  "" when unavailable.
     // sizeOut, when given, receives the size alone (-1 when unknown).
-    std::string _tagFor(const std::string &path, long long *sizeOut = NULL);
+    std::string _tagFor(const std::string &path, long long *sizeOut = NULL,
+                        int *resOut = NULL);
 };
 
 #endif

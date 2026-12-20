@@ -8,6 +8,7 @@
 #include <3ds.h>
 
 #include "../sync/extfilter.h"
+#include "../utils/cancel.h"
 #include "../utils/debug.h"
 #include "../utils/fsutil.h"
 #include "../utils/pathutil.h"
@@ -256,6 +257,8 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
 
         // Transient: retry.
         default:
+            if (_curl.responseTooLarge())
+                return res; // it would stop there again (curl.cpp)
             printf("  FTP error: %s (attempt %d/3)\n", curl_easy_strerror((CURLcode)res),
                    attempt + 1);
             debugf("  curl %d on %s\n", res, _curl.getURL().c_str());
@@ -358,7 +361,7 @@ long FtpRemote::_onListEntry(const void *transferInfo, void *userdata, int remai
     return CURL_CHUNK_BGN_FUNC_SKIP;
 }
 
-std::string FtpRemote::_tagFor(const std::string &path, long long *sizeOut)
+std::string FtpRemote::_tagFor(const std::string &path, long long *sizeOut, int *resOut)
 {
     _prepare();
     _curl.setURL(_urlFor(path));
@@ -366,6 +369,8 @@ std::string FtpRemote::_tagFor(const std::string &path, long long *sizeOut)
     _curl.setFileTime(true);
 
     int res = _performWithRetry(FTP_REQUEST_FILE);
+    if (resOut)
+        *resOut = res;
     if (res != 0)
     {
         // The caller turns this into "upload failed" with nothing to explain it.
@@ -434,10 +439,42 @@ bool FtpRemote::_listDir(const std::string &dirPath, const std::string &prefix,
             continue;
         }
 
+        // curl refuses a control character in an FTP path, so its MDTM would
+        // fail on every run.  Listed untagged, as the folders below are: the
+        // engine reports it as an unsafe name.
+        if (!isSafeRelativePath(childRel))
+        {
+            RemoteFileInfo unsafe;
+            unsafe.relPath = childRel;
+            out[childRel] = unsafe;
+            continue;
+        }
+
         RemoteFileInfo info;
         info.id = childPath;
         info.relPath = childRel;
-        info.tag = _tagFor(childPath, &info.size);
+        int tagRes = 0;
+        info.tag = _tagFor(childPath, &info.size, &tagRes);
+        if (info.tag.empty())
+        {
+            if (transferCancelled() || _fatalError)
+                return false;
+            // Refused for this file alone (gone since the listing, no read
+            // permission, not a regular file): left out.  Missing from a
+            // listing only ever means "send it again", never "delete it".
+            if (tagRes == CURLE_REMOTE_FILE_NOT_FOUND ||
+                tagRes == CURLE_REMOTE_ACCESS_DENIED)
+            {
+                printf("FTP: cannot read the size and date of\n  %s; left out.\n",
+                       printableName(childRel).c_str());
+                continue;
+            }
+            // Anything else may hit every file: an empty tag would read as
+            // "changed" against the manifest, so no listing at all.
+            printf("FTP: cannot read the size and date of\n  %s\n",
+                   printableName(childRel).c_str());
+            return false;
+        }
         out[childRel] = info;
     }
     if (filtered > 0)

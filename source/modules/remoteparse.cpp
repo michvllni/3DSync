@@ -42,11 +42,12 @@ std::string davSelfTag(const std::string &xml)
     return tag == ":" ? "" : tag;
 }
 
-void parseDavResponses(const std::string &xml, const std::string &rootHref,
-                       std::vector<DavEntry> &out)
+int parseDavResponses(const std::string &xml, const std::string &rootHref,
+                      std::vector<DavEntry> &out, std::string *firstHref)
 {
     std::string clean = stripXmlNamespaces(xml);
     size_t pos = 0;
+    int matched = 0;
 
     while (true)
     {
@@ -58,7 +59,8 @@ void parseDavResponses(const std::string &xml, const std::string &rootHref,
             break;
         pos = end + 1;
 
-        std::string href = urlDecode(xmlTagText(clean, "href", start, end));
+        // XML first ("A &amp; B.sav"), then the URL encoding inside it.
+        std::string href = urlDecode(xmlUnescape(xmlTagText(clean, "href", start, end)));
         if (href.empty())
             continue;
 
@@ -70,8 +72,15 @@ void parseDavResponses(const std::string &xml, const std::string &rootHref,
             href = (slash == std::string::npos) ? "/" : href.substr(slash);
         }
 
-        if (href.compare(0, rootHref.size(), rootHref) != 0)
+        // The root's own href may lack the trailing slash.
+        if (firstHref && firstHref->empty())
+            *firstHref = href;
+        if (href.compare(0, rootHref.size(), rootHref) != 0 &&
+            href + "/" != rootHref)
             continue; // outside the listing root
+        matched++;
+        if (href.size() < rootHref.size())
+            continue; // the root itself, spelled without its slash
 
         std::string relPath = href.substr(rootHref.size());
         while (!relPath.empty() && relPath[relPath.size() - 1] == '/')
@@ -90,6 +99,7 @@ void parseDavResponses(const std::string &xml, const std::string &rootHref,
         entry.size = parseListedSize(length);
         out.push_back(entry);
     }
+    return matched;
 }
 
 long long parseListedSize(const std::string &text)
@@ -136,13 +146,14 @@ bool webdavStatusExpected(long status, long expectedStatus)
     return expectedStatus > 0 && status == expectedStatus;
 }
 
-WebDavStatusAction webdavStatusAction(long status, long expectedStatus, bool attemptsLeft)
+WebDavStatusAction webdavStatusAction(long status, long expectedStatus, bool attemptsLeft,
+                                      bool forbiddenIsFatal)
 {
     if (status >= 200 && status < 300)
         return WEBDAV_STATUS_OK;
     if (webdavStatusExpected(status, expectedStatus))
         return WEBDAV_STATUS_EXPECTED;
-    if (status == 401 || status == 403)
+    if (status == 401 || (status == 403 && forbiddenIsFatal))
         return WEBDAV_STATUS_AUTH_FATAL;
     if (attemptsLeft && (status == 429 || (status >= 500 && status < 600)))
         return WEBDAV_STATUS_RETRY;

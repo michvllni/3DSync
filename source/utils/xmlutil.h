@@ -17,6 +17,11 @@ std::string stripXmlNamespaces(const std::string &xml);
 std::string xmlTagText(const std::string &xml, const std::string &tag,
                        size_t from, size_t to);
 
+// Replace XML's character references in text: &amp; &lt; &gt; &quot; &apos;
+// and numeric ones (&#38; &#x26;), the latter as UTF-8.  Anything else,
+// a malformed one included, is left as it is.
+std::string xmlUnescape(const std::string &text);
+
 // Strip the W/ prefix and surrounding quotes from an ETag so the value compares
 // equal however the server chose to quote it.
 std::string normalizeEtag(std::string etag);

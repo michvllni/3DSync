@@ -465,21 +465,43 @@ bool SmbRemote::_upload(const std::string &root, const std::string &relPath,
     }
 
     // smb2_rename() never replaces an existing target (libsmb2 sends
-    // ReplaceIfExists=0), so the old file has to go first.  A failure here is
-    // expected on a first upload and fatal on any other, and the rename below
-    // is what actually reports it.
-    if (smb2_unlink(_smb2, remotePath.c_str()) != 0)
-        debugf("no %s to replace: %s\n", remotePath.c_str(),
-               _error());
+    // ReplaceIfExists=0), so the old file has to make room first.  It is
+    // moved aside, not deleted: if the new one then cannot be renamed into
+    // place, the old one goes back, and the remote keeps a good copy.  A
+    // failure to move it aside is expected on a first upload (there is
+    // none); the rename below reports any other.  The .3dsbak name is a
+    // transfer leftover every listing skips.
+    std::string backup = remotePath + BACKUP_SUFFIX;
+    // A leftover from an interrupted run.  One that cannot go would make the
+    // move aside, and then the rename into place, fail on every run.
+    if (smb2_unlink(_smb2, backup.c_str()) != 0)
+    {
+        struct smb2_stat_64 leftover = {};
+        if (smb2_stat(_smb2, backup.c_str(), &leftover) == 0)
+        {
+            printf("SMB: cannot remove the old backup\n  %s\n  (%s); remove it on the "
+                   "server.\n", backup.c_str(), _error());
+            smb2_unlink(_smb2, tmpRemote.c_str());
+            return false;
+        }
+    }
+    bool movedAside = smb2_rename(_smb2, remotePath.c_str(), backup.c_str()) == 0;
+    if (!movedAside)
+        debugf("no %s to replace: %s\n", remotePath.c_str(), _error());
     if (smb2_rename(_smb2, tmpRemote.c_str(), remotePath.c_str()) != 0)
     {
         printf("SMB: cannot rename %s into place: %s\n", tmpRemote.c_str(),
                _error());
+        if (movedAside && smb2_rename(_smb2, backup.c_str(), remotePath.c_str()) != 0)
+            printf("SMB: could not put the previous %s back;\n  it is at %s until "
+                   "the next upload.\n", remotePath.c_str(), backup.c_str());
         if (smb2_unlink(_smb2, tmpRemote.c_str()) != 0)
             debugf("and %s is left behind: %s\n", tmpRemote.c_str(),
                    _error());
         return false;
     }
+    if (movedAside && smb2_unlink(_smb2, backup.c_str()) != 0)
+        debugf("could not remove %s: %s\n", backup.c_str(), _error());
 
     struct smb2_stat_64 st = {};
     if (smb2_stat(_smb2, remotePath.c_str(), &st) != 0)

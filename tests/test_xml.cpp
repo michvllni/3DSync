@@ -62,3 +62,21 @@ TEST(xml, normalises_etags)
     // A quoted empty ETag collapses to empty, which callers treat as "absent".
     CHECK_STR_EQ(normalizeEtag("\"\""), "");
 }
+
+TEST(xml, unescapes_named_and_numeric_references)
+{
+    CHECK_STR_EQ(xmlUnescape("A &amp; B &lt;1&gt; &quot;x&quot; &apos;y&apos;"),
+                 "A & B <1> \"x\" 'y'");
+    CHECK_STR_EQ(xmlUnescape("&#38;&#x26;&#X26;"), "&&&");
+    CHECK_STR_EQ(xmlUnescape("&#xE9;"), "\xC3\xA9");       // é as UTF-8
+    CHECK_STR_EQ(xmlUnescape("&#x1F600;"), "\xF0\x9F\x98\x80");
+}
+
+TEST(xml, leaves_what_is_not_a_reference)
+{
+    CHECK_STR_EQ(xmlUnescape("a & b"), "a & b");
+    CHECK_STR_EQ(xmlUnescape("&nbsp;&#;&#x;&#0;&#xZZ;"), "&nbsp;&#;&#x;&#0;&#xZZ;");
+    CHECK_STR_EQ(xmlUnescape("&amp"), "&amp");
+    CHECK_STR_EQ(xmlUnescape("&#99999999;"), "&#99999999;");
+    CHECK_STR_EQ(xmlUnescape("&#xD800;&#xDFFF;"), "&#xD800;&#xDFFF;");
+}
