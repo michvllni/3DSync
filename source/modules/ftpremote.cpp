@@ -1,6 +1,7 @@
 #include "ftpremote.h"
 
 #include <stdio.h>
+#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -101,6 +102,9 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
             rewind(uploadFile); // the previous attempt consumed part of the file
 
         int res = _curl.perform();
+        // Any answer from the server: it is still there (ConnectionFailures).
+        if (!Curl::wasCancelled(res) && !Curl::isConnectionError(res))
+            _connectionFailures.answered();
         if (res == CURLE_OK)
         {
             std::string date = _curl.getResponseHeader("Date");
@@ -221,11 +225,24 @@ int FtpRemote::_performWithRetry(FtpRequest request, FILE *uploadFile)
                 svcSleepThread(2000000000LL);
                 continue;
             }
+            _countConnectionFailure(res);
             return res;
         }
     }
     return -1;
 }
+
+void FtpRemote::_countConnectionFailure(int curlRes)
+{
+    if (!Curl::isConnectionError(curlRes) || !_connectionFailures.gaveUp((long long)time(NULL)))
+        return;
+    printf(CONSOLE_RED "  FATAL: %s is unreachable." CONSOLE_RESET "\n",
+           displayName().c_str());
+    debugf("  %d requests in a row failed to reach the server\n",
+           _connectionFailures.count());
+    _fatalError = true;
+}
+
 
 bool FtpRemote::connect()
 {
@@ -434,7 +451,7 @@ bool FtpRemote::download(const RemoteFileInfo &file, const std::string &localPat
     if (res != 0)
     {
         fclose(fp);
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START, or said once already
             printf("FTP: download failed for %s\n", file.id.c_str());
         debugf("  curl %d for %s\n", res, _curl.getURL().c_str());
         debugFileBody("  partial download", tmpPath);
@@ -501,7 +518,7 @@ bool FtpRemote::upload(const std::string &root, const std::string &relPath,
 
     if (res != 0)
     {
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START, or said once already
             printf("FTP: upload failed for\n  %s\n", remotePath.c_str());
         if (res == CURLE_REMOTE_ACCESS_DENIED)
         {

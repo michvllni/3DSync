@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../utils/curl.h"
+#include "remoteparse.h"
 #include "syncprovider.h"
 
 // Dropbox remote with full bidirectional sync.
@@ -57,6 +58,7 @@ private:
     std::string _token;
     std::string _lastServerTime;
     bool _fatalError;
+    ConnectionFailures _connectionFailures; // see remoteparse.h
     Curl _curl;
 
     bool _refreshAccessToken();
@@ -73,6 +75,8 @@ private:
     // "the folder is already there" with 409, and a red API error for the
     // most ordinary thing a sync can do is only alarming.
     int _performWithRetry(FILE *uploadFile = NULL, long expectedStatus = 0);
+    // After a request gave up on a network error: see ConnectionFailures.
+    void _countConnectionFailure(int curlRes);
 
     // POST a JSON body to an api.dropboxapi.com RPC endpoint.
     int _rpc(const std::string &endpoint, const std::string &jsonBody,

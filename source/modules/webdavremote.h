@@ -48,6 +48,7 @@ private:
     bool _fatalError;
     RemoteListLimits _limits; // reset by each list()
     bool _noInfiniteDepth; // set once a server rejects Depth: infinity
+    ConnectionFailures _connectionFailures; // see remoteparse.h
     // CURLAUTH_ANY until the server's first 401 says which methods it takes;
     // CURLAUTH_BASIC from then on if Basic is the only one, so the
     // credentials go with the first request instead of after a challenge.
@@ -68,8 +69,11 @@ private:
     // expectedStatus names one status the caller handles as a normal outcome
     // rather than a failure: it is still returned, and still explained through
     // debugf(), but it is not announced on the console.  MKCOL answers "the
-    // folder is already there" with 405, on every sync after the first.
+    // folder is already there" with 405, on every sync after the first.  Or
+    // WEBDAV_EXPECT_DEPTH_REFUSAL, for the Depth: infinity listing: 403 or 507.
     int _performWithRetry(FILE *uploadFile = NULL, long expectedStatus = 0);
+    // After a request gave up on a network error: see ConnectionFailures.
+    void _countConnectionFailure(int curlRes);
     // One PROPFIND at the given depth ("0", "1" or "infinity").
     // rawBody, when given, receives the response as sent; expectedStatus is
     // passed on to _performWithRetry().

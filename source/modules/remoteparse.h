@@ -78,6 +78,33 @@ enum WebDavMkcolResult
 // otherwise the HTTP status or a curl code.  status is the HTTP status.
 WebDavMkcolResult webdavMkcolResult(int res, long status);
 
+// What WebDavRemote::_performWithRetry() does with the answer to one attempt.
+enum WebDavStatusAction
+{
+    WEBDAV_STATUS_OK,         // 2xx
+    WEBDAV_STATUS_EXPECTED,   // a status the caller handles: returned, not announced
+    WEBDAV_STATUS_AUTH_FATAL, // 401/403 the caller did not expect: a refused login
+    WEBDAV_STATUS_RETRY,      // 429 or 5xx with attempts left: wait and try again
+    WEBDAV_STATUS_ERROR       // anything else: announced, returned, not fatal
+};
+
+// expectedStatus as _performWithRetry() takes it: 0 for none, a status, or
+// WEBDAV_EXPECT_DEPTH_REFUSAL.  The expected check comes before the login
+// check, so a 403 the caller asked about is never read as a refused login,
+// and before the busy retry, so a 507 is not waited out twice.
+WebDavStatusAction webdavStatusAction(long status, long expectedStatus, bool attemptsLeft);
+
+// PROPFIND with Depth: infinity is optional for a server (RFC 4918, 9.1).
+// Stock Apache mod_dav (DavDepthInfinity Off, its default) and many NAS
+// refuse it with 403, Nextcloud with 507.  Passed as expectedStatus for that
+// one request: either status is then the cue to list one folder at a time,
+// while a 403 on any other request, the depth-one listing included, is still
+// a refused login.
+const long WEBDAV_EXPECT_DEPTH_REFUSAL = -1;
+
+// Whether status is what the caller passed as expectedStatus.
+bool webdavStatusExpected(long status, long expectedStatus);
+
 // Parse the "entries" array of a Dropbox list_folder response.  root is the
 // sync root as an absolute Dropbox path; entries outside it, folders, deleted
 // entries and in-flight transfers are skipped.  Comparison of the root is
@@ -191,6 +218,49 @@ std::vector<std::string> ftpReplaceCommands(const std::string &remotePath,
 // Build an FTP URL for a path relative to the login directory.
 std::string buildFtpUrl(bool implicitTls, const std::string &host, int port,
                         const std::string &path);
+
+// A remote whose connection is gone for good — Wi-Fi dropped, the server
+// went away, a port forward that swallows FTP data connections — would
+// otherwise try every remaining file three times on a fresh connection.
+// Each provider keeps one count: a request that used up its attempts on a
+// connection error (Curl::isConnectionError(), and for HTTP no status
+// either) adds one, and any answer from the server sets it back to 0,
+// whatever the answer said.  The remote is given up on once at least
+// REMOTE_UNREACHABLE_AFTER requests in a row failed *and* the first of them
+// is REMOTE_UNREACHABLE_SECONDS old: with no route at all each request
+// fails in a few seconds, and a Wi-Fi drop while the 3DS re-associates must
+// not take every remote out of the run.  The provider then says the remote
+// is unreachable and sets its fatal error, and the run goes on without it.
+// A cancelled transfer (START), a certificate error and a refused login are
+// not counted: they are handled before.  SMB fits the same rule its own way:
+// a failed request makes the next one ECHO first, and a reconnect that then
+// fails stops it (SmbRemote::_ensureSession()).
+const int REMOTE_UNREACHABLE_AFTER = 2;
+const long REMOTE_UNREACHABLE_SECONDS = 30;
+
+class ConnectionFailures
+{
+public:
+    ConnectionFailures() : _count(0), _since(0) {}
+    // The server answered: the connection works.
+    void answered() { _count = 0; }
+    // A request gave up on connection errors at time now (seconds).  True
+    // once the remote should be given up on.  A clock that went backwards
+    // (set mid-run) counts as time passed.
+    bool gaveUp(long long now)
+    {
+        if (_count == 0)
+            _since = now;
+        _count++;
+        return _count >= REMOTE_UNREACHABLE_AFTER &&
+               (now < _since || now - _since >= REMOTE_UNREACHABLE_SECONDS);
+    }
+    int count() const { return _count; }
+
+private:
+    int _count;
+    long long _since;
+};
 
 // Google Drive's token refresh.  With a client secret (the user's own Google
 // Cloud client) it goes to Google itself; without one it is 3DSync's own

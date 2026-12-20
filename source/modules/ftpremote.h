@@ -50,6 +50,7 @@ private:
     bool _tlsDropped;
     bool _activeMode;
     bool _fatalError;
+    ConnectionFailures _connectionFailures; // see remoteparse.h
     RemoteListLimits _limits; // reset by each list()
     // Folders an upload could not create or enter, explained once each.
     std::set<std::string> _refusedDirs;
@@ -74,6 +75,8 @@ private:
     // request says what the call was for, which decides whether a refused
     // directory is fatal — see ftpRefusalOutcome().
     int _performWithRetry(FtpRequest request, FILE *uploadFile = NULL);
+    // After a request gave up on a network error: see ConnectionFailures.
+    void _countConnectionFailure(int curlRes);
     // Files the filter refuses are left out before their MDTM + SIZE: one
     // round trip each, which on a folder of ROMs and cover art the filter
     // narrows to a few saves was most of the listing.

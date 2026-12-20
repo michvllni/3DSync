@@ -129,6 +129,26 @@ WebDavMkcolResult webdavMkcolResult(int res, long status)
     return WEBDAV_MKCOL_FAILED;
 }
 
+bool webdavStatusExpected(long status, long expectedStatus)
+{
+    if (expectedStatus == WEBDAV_EXPECT_DEPTH_REFUSAL)
+        return status == 403 || status == 507;
+    return expectedStatus > 0 && status == expectedStatus;
+}
+
+WebDavStatusAction webdavStatusAction(long status, long expectedStatus, bool attemptsLeft)
+{
+    if (status >= 200 && status < 300)
+        return WEBDAV_STATUS_OK;
+    if (webdavStatusExpected(status, expectedStatus))
+        return WEBDAV_STATUS_EXPECTED;
+    if (status == 401 || status == 403)
+        return WEBDAV_STATUS_AUTH_FATAL;
+    if (attemptsLeft && (status == 429 || (status >= 500 && status < 600)))
+        return WEBDAV_STATUS_RETRY;
+    return WEBDAV_STATUS_ERROR;
+}
+
 void parseDropboxEntries(const std::string &response, const std::string &root,
                          std::map<std::string, RemoteFileInfo> &out)
 {
