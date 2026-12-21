@@ -42,7 +42,7 @@ static const Color kLogColors[] = {
 };
 
 BottomModel::BottomModel()
-    : mode(SCREEN_MENU), debugRun(false), starting(true), configLoaded(false), pathCount(0),
+    : mode(SCREEN_MENU), debugRun(false), starting(true), startFailed(false), configLoaded(false), pathCount(0),
       pathSelected(0), lastResultOk(true), configIssueCount(0), elapsedSeconds(0), spinnerFrame(0), cancelling(false),
       unattended(false), conflictPick(0), applyToAll(false), logKilobytes(0),
       reviewDownloads(0), reviewUploads(0), configScroll(0), pathPick(0), heldKeys(0), logFirst(0),
@@ -220,7 +220,7 @@ std::vector<Button> bottomButtons(const BottomModel &m)
         b.push_back(makeButton(slotX(0, 2), ROW2_Y, slotW(2), K_Y, "Debug sync", BUTTON_NORMAL,
                                !m.starting));
         b.push_back(makeButton(slotX(1, 2), ROW2_Y, slotW(2), K_START, "Exit", BUTTON_NORMAL,
-                               !m.starting));
+                               !m.starting || m.startFailed));
         if (!m.starting && m.configLoaded && m.pathCount > 0)
         {
             Button field = makeButton(0, 0, 0, K_X, pathsLabel(m), BUTTON_FIELD);
@@ -536,7 +536,9 @@ static void drawHeader(Canvas &c, const BottomModel &m)
     switch (m.mode)
     {
     case SCREEN_MENU:
-        if (!m.starting && m.configIssueCount > 0)
+        if (m.startFailed)
+            drawStatusPill(c, BOTTOM_W - 6, "Failed", C_DANGER);
+        else if (!m.starting && m.configIssueCount > 0)
             drawStatusPill(c, BOTTOM_W - 6, "Check config", C_WARN);
         else
             drawStatusPill(c, BOTTOM_W - 6, m.starting ? "Starting" : "Ready",
@@ -591,6 +593,14 @@ static void drawLines(Canvas &c, const Font &f, int x, int y, int lineH,
 static void drawMenuCard(Canvas &c, const BottomModel &m)
 {
     c.roundRect(CARD_X, CARD_Y, CARD_W, ROW1_Y - GAP - CARD_Y, 12, C_PANEL);
+    if (m.startFailed)
+    {
+        c.text(kFontTitle, CARD_IN, CARD_Y + 8, "Cannot start", C_WARN);
+        drawLines(c, kFontBody, CARD_IN, CARD_Y + 38, 17,
+                  wrapText(kFontBody, "A system service did not start; the log above says "
+                           "which. Restart the console and try again.", CARD_TEXT_W, 4), C_DIM);
+        return;
+    }
     if (m.starting)
     {
         c.text(kFontTitle, CARD_IN, CARD_Y + 8, "Starting\xE2\x80\xA6", C_DIM);

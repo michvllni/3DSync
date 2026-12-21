@@ -105,9 +105,8 @@
     }
 
     // The folders a remote is limited to, or null when it syncs all of them.
-    // With a single remote there is nothing to route.
+    // Written for a single remote too: an imported Only= is kept (#62 S21).
     function onlyFolders(config, remote) {
-        if (config.remotes.length < 2) return null;
         let names = config.folders.map(function (f) { return f.name; });
         let kept = names.filter(function (name) { return syncsFolder(remote, name); });
         return kept.length === names.length ? null : kept;
@@ -132,6 +131,9 @@
     // masked is the preview: secrets hidden, and a CA certificate, kilobytes
     // of base64 on one line, cut to its start.
     function line(key, value, masked) {
+        // A value read from an indented continuation holds a line break; it
+        // is written back the same way, or the next line would be a key.
+        value = String(value).split('\n').join('\n  ');
         if (masked && SECRET_KEY.test(key)) return key + '=' + MASK;
         if (masked && /^cacert$/i.test(key) && value.length > 40)
             return key + '=' + value.slice(0, 32) + '… (' + value.length + ' characters)';
@@ -203,6 +205,7 @@
         let current = null;
         let last = null;
         let badLines = [];
+        let comments = 0;
         let stripComment = function (v) {
             let m = /\s;/.exec(v);
             return (m ? v.slice(0, m.index) : v).replace(/\s+$/, '');
@@ -218,7 +221,11 @@
         text.replace(/^﻿/, '').split(/\r?\n/).forEach(function (raw, i) {
             let rawLine = raw.replace(/\s+$/, '');
             let start = rawLine.replace(/^\s+/, '');
-            if (start === '' || start[0] === ';' || start[0] === '#') return;
+            if (start === '') return;
+            if (start[0] === ';' || start[0] === '#') {
+                comments++;
+                return;
+            }
             if (start.length < rawLine.length && last) {
                 last[1] += '\n' + stripComment(start);
                 return;
@@ -238,7 +245,7 @@
             last = [start.slice(0, at).replace(/\s+$/, ''), stripComment(start.slice(at + 1).replace(/^\s+/, ''))];
             (current || open('')).pairs.push(last);
         });
-        return { sections: sections, badLines: badLines };
+        return { sections: sections, badLines: badLines, comments: comments };
     }
 
     function typeOfSection(name) {
@@ -467,6 +474,9 @@
         let report = { remotes: 0, folders: 0, sealed: 0, kept: [], problems: [] };
         if (parsed.badLines.length)
             report.problems.push('Line ' + parsed.badLines.join(', ') + ' could not be read and was left out.');
+        if (parsed.comments)
+            report.problems.push(parsed.comments + ' comment line' + (parsed.comments === 1 ? ' is' : 's are')
+                + ' not kept: the file this page writes has none.');
         let config = { remotes: [], folders: [], filter: '', sync: { compare: true, compareUpTo: '', other: [] },
             extras: [] };
         let filterPairs = [];
@@ -546,12 +556,64 @@
         return null;
     }
 
+    // --- Folders (#62 S19, S20) ---
+    // A typed folder path as the 3DS will read it: { path } normalised
+    // (repeated and trailing slashes dropped), or { problem }.  It is always
+    // a folder, a dot in its last name included.
+    function folderPathCheck(typed) {
+        let path = String(typed || '').trim();
+        if (path === '') return { problem: 'Type the folder, e.g. /3ds/Checkpoint/saves' };
+        if (/^sdmc:/i.test(path)) path = path.slice(5);
+        if (path[0] !== '/') return { problem: 'Start at the SD card: /3ds/…' };
+        if (/[\r\n]/.test(path)) return { problem: 'Cannot contain a line break' };
+        if (/\s;/.test(path)) return { problem: 'A ";" after a space would cut the path short in 3DSync.ini' };
+        if (/[\\:*?"<>|]/.test(path)) return { problem: 'The SD card allows none of \\ : * ? " < > |' };
+        path = path.replace(/\/+/g, '/');
+        if (path.length > 1) path = path.replace(/\/$/, '');
+        if (path === '/') return { problem: 'Not the whole SD card: choose a folder on it' };
+        if (path.split('/').some(function (part) { return part === '.' || part === '..'; }))
+            return { problem: 'No "." or ".." in the path' };
+        return { path: path };
+    }
+
+    // A folder name as a key the 3DS reads back the same: null when fine.
+    // The name is also the remote folder; '/' nests it.  A comma or space is
+    // fine here; routingProblem() refuses one that an Only= list would split.
+    function folderNameProblem(name) {
+        name = String(name || '');
+        if (name.trim() === '') return 'Name it: this is the folder on the remote';
+        if (name !== name.trim()) return 'Leading or trailing spaces would be dropped';
+        if (/[\r\n]/.test(name)) return 'Cannot contain a line break';
+        if (/[=:]/.test(name)) return 'Cannot contain = or : (3DSync.ini would cut the name there)';
+        if (/^[\[;#]/.test(name)) return 'Cannot start with [ ; or #';
+        if (/\s;/.test(name)) return 'A ";" after a space would cut the name short';
+        // The 3DS reads it as "/", which would get ".." past the check below.
+        if (name.indexOf('\\') >= 0) return 'Use / between folder names, not \\';
+        if (/^\/|\/$|\/\//.test(name)) return 'A "/" only between folder names';
+        if (name.split('/').some(function (part) { return part === '.' || part === '..'; }))
+            return 'No "." or ".." as a folder name';
+        return null;
+    }
+
+    // The index of the first folder named like an earlier one, ignoring
+    // case as the 3DS does, or -1.  inih would join the two into one value.
+    function duplicateFolderName(folders) {
+        let seen = {};
+        for (let i = 0; i < folders.length; i++) {
+            let key = String(folders[i].name).toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(seen, key)) return i;
+            seen[key] = true;
+        }
+        return -1;
+    }
+
     let api = {
         TYPES: TYPES, DEFAULT_DROPBOX_APP_KEY: DEFAULT_DROPBOX_APP_KEY, INI_FIELDS: INI_FIELDS,
         isSealed: isSealed, sectionName: sectionName, displayName: displayName, syncsFolder: syncsFolder,
         onlyFolders: onlyFolders, withCarried: withCarried, toIni: toIni, parseIni: parseIni, fromIni: fromIni,
         pinnedKeyProblem: pinnedKeyProblem, caCertProblem: caCertProblem, caCertFromFile: caCertFromFile,
-        folderOverlap: folderOverlap
+        folderOverlap: folderOverlap, folderPathCheck: folderPathCheck, folderNameProblem: folderNameProblem,
+        duplicateFolderName: duplicateFolderName
     };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.IniFile = api;

@@ -562,11 +562,11 @@ bool componentsInit()
         g_initLog.push_back("memalign for the socket buffer failed");
         result = false;
     }
-    Result socRes = socInit(socketBuffer, 0x100000);
+    Result socRes = socketBuffer ? socInit(socketBuffer, 0x100000) : -1;
     initStep("socInit", socRes);
     if (socRes)
     {
-        printf("socInit failed.\n");
+        printf("socInit failed (0x%08lX): no network.\n", (unsigned long)socRes);
         result = false;
     }
     else
@@ -892,11 +892,40 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
         if (issue.leftOut)
             summary.problems.push_back(issue.brief);
 
+    // No Wi-Fi at all is one line, not three retries per remote with a
+    // network error each (#62 S17).  A failed query proves nothing: go on.
+    // Right after boot, waking or the switch going on it reads 0 for a few
+    // seconds while the console connects: up to 5 s before calling it off.
+    u32 wifi = 0;
+    Result wifiRes = 0;
+    for (int tries = 0; tries < 10 && !ui.cancelRequested(); tries++)
+    {
+        wifiRes = ACU_GetWifiStatus(&wifi);
+        if (R_FAILED(wifiRes) || wifi != 0)
+            break;
+        if (tries == 0)
+            frontend::setActivity("", "Waiting for Wi-Fi\xE2\x80\xA6");
+        svcSleepThread(500000000LL);
+    }
+    debugf("Wi-Fi: 0x%08lX, access point type %lu\n", (unsigned long)wifiRes,
+           (unsigned long)wifi);
+    bool offline = R_SUCCEEDED(wifiRes) && wifi == 0 && !ui.cancelRequested();
+    if (offline)
+    {
+        printf(CONSOLE_RED "\nNo Wi-Fi connection." CONSOLE_RESET "\n");
+        printf("Turn wireless on and connect to a\n");
+        printf("network (System Settings > Internet\n");
+        printf("Settings), then sync again.\n");
+        summary.problems.push_back("Wi-Fi not connected");
+    }
+
     // In the order the menu card names them.
     std::vector<std::unique_ptr<SyncProvider> > providers;
     std::vector<ActiveRemote> connected;
     for (auto &config : remotes.remotes)
     {
+        if (offline)
+            break;
         if (ui.cancelRequested())
             break;
         // A remote no chosen entry goes to is not connected: a login, or an
@@ -1105,6 +1134,8 @@ int main(int argc, char **argv)
 {
     if (!componentsInit())
     {
+        printf(CONSOLE_RED "\n3DSync cannot start. Press START to exit." CONSOLE_RESET "\n");
+        frontend::showStartFailure();
         componentsExit();
         return 1;
     }
