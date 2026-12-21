@@ -272,7 +272,8 @@ static bool connectRemote(const ActiveRemote &remote, SyncSummary &summary)
            : remote.config.role == ROLE_SOURCE ? ", read only"
                                                : "");
 
-    // A wrong 3DS clock makes every mtime comparison suspect, so say so once.
+    // Changes are found by comparing each side with its own last state, never
+    // the 3DS clock with a remote's; a clock far off breaks certificate checks.
     std::string serverTimeStr = provider.serverTime();
     if (serverTimeStr.empty())
         debugf("%s: no server time reported, skew unchecked\n", name);
@@ -292,7 +293,7 @@ static bool connectRemote(const ActiveRemote &remote, SyncSummary &summary)
             if (skew > 60)
             {
                 printf("WARNING: 3DS clock skew detected (%ld s).\n", skew);
-                printf("Timestamps may be unreliable. Set the 3DS clock.\n\n");
+                printf("Set the 3DS clock: secure connections\nneed the right date.\n\n");
             }
         }
     }

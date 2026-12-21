@@ -19,12 +19,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth=1 https://github.com/carstene1ns/3ds-bannertool.git /tmp/bannertool \
+# Pinned to commits, like libsmb2: bannertool and makerom write the banner and
+# the CIA, so a new upstream commit must not change the release by itself.
+ARG BANNERTOOL_REF=734d33be79fd3f8c29c6296158f06ac7c5ca9dcb
+ARG PROJECT_CTR_REF=d52c2b0e788c2d085763d7c5dcc4b2edd9ffb7d8
+
+RUN git clone https://github.com/carstene1ns/3ds-bannertool.git /tmp/bannertool \
+    && git -C /tmp/bannertool checkout "${BANNERTOOL_REF}" \
     && cmake -DCMAKE_BUILD_TYPE=Release -B /tmp/bannertool/build /tmp/bannertool \
     && cmake --build /tmp/bannertool/build -j$(nproc) \
     && install -m755 /tmp/bannertool/build/bannertool /usr/local/bin/bannertool
 
-RUN git clone --depth=1 https://github.com/3DSGuy/Project_CTR.git /tmp/Project_CTR \
+RUN git clone https://github.com/3DSGuy/Project_CTR.git /tmp/Project_CTR \
+    && git -C /tmp/Project_CTR checkout "${PROJECT_CTR_REF}" \
     && make -C /tmp/Project_CTR/makerom deps \
     && make -C /tmp/Project_CTR/makerom -j$(nproc) \
     && install -m755 /tmp/Project_CTR/makerom/bin/makerom /usr/local/bin/makerom

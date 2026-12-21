@@ -5,8 +5,7 @@ on:
     types: [published]
 
 permissions:
-  contents: write
-  packages: read
+  contents: read
 
 env:
   BUILD_IMAGE: ghcr.io/michvllni/3dsync-devcontainer:latest
@@ -46,6 +45,9 @@ jobs:
     name: Build and Upload
     needs: version
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -54,7 +56,10 @@ jobs:
           fetch-depth: 0
 
       - name: Prepare build image
-        run: docker pull "$BUILD_IMAGE" || docker build -f docker/3dsync-devcontainer.Dockerfile -t "$BUILD_IMAGE" .
+        run: |
+          docker pull "$BUILD_IMAGE" || docker build -f docker/3dsync-devcontainer.Dockerfile -t "$BUILD_IMAGE" .
+          # Which image built this release; :latest moves with main.
+          docker image inspect --format 'Build image: {{.Id}} {{.RepoDigests}}' "$BUILD_IMAGE"
 
       - name: Build
         run: |
@@ -65,20 +70,30 @@ jobs:
             sh -lc 'git config --global --add safe.directory /workspace && git config --global --add safe.directory /workspace/buildtools && make'
           sudo chown -R "$USER" output/
 
-      - name: Rename release assets
+      # The zip unpacks straight onto the SD card root: 3ds/3DSync/ holds the
+      # .3dsx with the licences, the .cia sits at the root for FBI. The 16 MB
+      # .elf (debug symbols) stays out; SHA256SUMS covers these files (not the
+      # QR code uploaded later). It catches a damaged download, not a replaced
+      # one: it is uploaded to the same release.
+      - name: Package release assets
         run: |
-          cp output/3DSync.zip output/3DSync-${{ github.ref_name }}.zip
-          cp output/3ds-arm/3ds/3DSync/3DSync.3dsx output/3ds-arm/3ds/3DSync/3DSync-${{ github.ref_name }}.3dsx
-          cp output/3ds-arm/3DSync.3ds output/3ds-arm/3DSync-${{ github.ref_name }}.3ds
-          cp output/3ds-arm/3DSync.cia output/3ds-arm/3DSync-${{ github.ref_name }}.cia
+          T="$GITHUB_REF_NAME"
+          mkdir -p dist zip/3ds/3DSync
+          cp output/3ds-arm/3ds/3DSync/3DSync.3dsx zip/3ds/3DSync/3DSync.3dsx
+          cp LICENSE zip/3ds/3DSync/LICENSE.txt
+          cp THIRD_PARTY_NOTICES.txt zip/3ds/3DSync/THIRD_PARTY_NOTICES.txt
+          cp output/3ds-arm/3DSync.cia zip/3DSync.cia
+          cp output/3ds-arm/3DSync.3ds zip/3DSync.3ds
+          (cd zip && zip -qr -X "../dist/3DSync-$T.zip" .)
+          cp output/3ds-arm/3ds/3DSync/3DSync.3dsx "dist/3DSync-$T.3dsx"
+          cp output/3ds-arm/3DSync.3ds "dist/3DSync-$T.3ds"
+          cp output/3ds-arm/3DSync.cia "dist/3DSync-$T.cia"
+          cp THIRD_PARTY_NOTICES.txt dist/THIRD_PARTY_NOTICES.txt
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          unzip -l "dist/3DSync-$T.zip"
 
       - name: Upload release assets
-        run: |
-          gh release upload "${{ github.ref_name }}" --clobber \
-            output/3DSync-${{ github.ref_name }}.zip \
-            output/3ds-arm/3ds/3DSync/3DSync-${{ github.ref_name }}.3dsx \
-            output/3ds-arm/3DSync-${{ github.ref_name }}.3ds \
-            output/3ds-arm/3DSync-${{ github.ref_name }}.cia
+        run: gh release upload "$GITHUB_REF_NAME" --clobber dist/*
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -87,21 +102,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qrencode
           # FBI's "Scan QR Code" remote install expects the plain URL of the .cia.
-          qrencode -o "output/3DSync-${{ github.ref_name }}-QR.png" -s 8 -m 3 -l M "$CIA_URL"
+          qrencode -o "output/3DSync-$GITHUB_REF_NAME-QR.png" -s 8 -m 3 -l M "$CIA_URL"
         env:
           CIA_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/3DSync-${{ github.ref_name }}.cia
 
       - name: Upload QR code asset
         run: |
-          gh release upload "${{ github.ref_name }}" --clobber \
-            "output/3DSync-${{ github.ref_name }}-QR.png"
+          gh release upload "$GITHUB_REF_NAME" --clobber \
+            "output/3DSync-$GITHUB_REF_NAME-QR.png"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Inject QR code into release notes
         run: |
           # Drop any previously injected block so re-runs replace it instead of stacking.
-          gh release view "${{ github.ref_name }}" --json body -q .body > body.md
+          gh release view "$GITHUB_REF_NAME" --json body -q .body > body.md
           sed -n '/<!-- 3dsync-qr:start -->/q;p' body.md > notes.md
           # Command substitution drops trailing newlines, so re-runs don't accrue blank lines.
           printf '%s\n' "$(cat notes.md)" > notes.md
@@ -117,7 +132,7 @@ jobs:
             echo "Direct link: [\`3DSync-$TAG.cia\`]($CIA_URL)"
             echo '<!-- 3dsync-qr:end -->'
           } >> notes.md
-          gh release edit "${{ github.ref_name }}" --notes-file notes.md
+          gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}

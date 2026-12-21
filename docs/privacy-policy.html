@@ -46,7 +46,7 @@
     <div class="container white-text">
 
       <h3 class="white-text">Privacy Policy</h3>
-      <p class="last-updated white-text">Last updated: November 7, 2026</p>
+      <p class="last-updated white-text">Last updated: December 21, 2026</p>
 
       <p>
         This Privacy Policy describes how 3DSync ("the Application", "we", "us") handles information when
@@ -103,6 +103,13 @@
         Once you click <em>Download</em>, the config file is saved to your computer.
       </p>
       <p>
+        <strong>Test connection</strong> sends requests from your browser directly to the service you are
+        testing: to Dropbox's or Google's API (for Google with 3DSync's own sign-in, the token is refreshed
+        through <code>https://3dsync.vllni.dev/api/google/token</code> as described above), or, for WebDAV, to the
+        server address you entered, with the user name and password you entered. SMB and FTP cannot be tested
+        from a web page, so nothing is sent for them.
+      </p>
+      <p>
         If you import a <code>3DSync.ini</code> you made before, the file is read by the page itself and is not
         uploaded anywhere. Its contents are held in the page's memory like anything you type, and are
         forgotten in the same way.
@@ -136,9 +143,22 @@
 
       <h4 class="white-text">4. Data Stored on Your Devices</h4>
       <p>
-        The downloaded <code>3DSync.ini</code> config file contains your OAuth refresh token and optional
-        folder identifiers. This file is stored on your personal SD card and is your responsibility to
-        protect. You should not share this file publicly. To revoke access at any time, visit your
+        The downloaded <code>3DSync.ini</code> config file contains your OAuth refresh tokens, the user names
+        and passwords of any SMB, FTP or WebDAV servers you added, and the folders to sync. This file is stored
+        on your personal SD card and is your responsibility to protect. You should not share this file
+        publicly. Unless you turn it off (<code>SealCredentials=false</code>), the first time 3DSync starts with it, it encrypts ("seals") these credentials in the file
+        with a key unique to that console, so they can only be opened on it; until then they are readable by anyone who has the file.
+      </p>
+      <p>
+        On the console, 3DSync keeps a sync record (<code>manifest.json</code>: file names, sizes, dates and
+        checksums) and, if you choose to save them, debug logs, both in <code>/3ds/3DSync/</code> on the SD card.
+        Passwords and tokens are left out of the logs; user names, server addresses, Drive folder IDs and
+        file and folder names are in them. They leave the console only if you share them, for example by attaching a log to a bug report.
+        The 3DS application connects only to the servers you configured and, with 3DSync's own Google sign-in,
+        to <code>https://3dsync.vllni.dev/api/google/token</code> to refresh its access.
+      </p>
+      <p>
+        To revoke access at any time, visit your
         Google Account's
         <a class="white-text" style="text-decoration:underline" href="https://myaccount.google.com/permissions"
           target="_blank" rel="noopener noreferrer">Third-party app access</a> page or your
@@ -155,6 +175,14 @@
           target="_blank" rel="noopener noreferrer">Cloudflare's Privacy Policy</a>.
         The developer does not collect or store this information; Cloudflare shows the developer only
         aggregate traffic statistics, such as the number of requests per country.
+      </p>
+      <p>
+        The application's downloads (the release files, including the ones Universal-Updater and FBI fetch)
+        and the source code are hosted on GitHub, which likewise processes your IP address and request
+        metadata when you download them, under
+        <a class="white-text" style="text-decoration:underline" href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
+          target="_blank" rel="noopener noreferrer">GitHub's Privacy Statement</a>.
+        Bug reports you open there are public.
       </p>
       <p>
         The configurator loads fonts and icons from the Google Fonts and Font Awesome CDNs; its scripts are

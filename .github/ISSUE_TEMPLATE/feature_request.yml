@@ -1,0 +1,14 @@
+name: Feature request
+description: Suggest something 3DSync should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like 3DSync to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? What do you do today instead?
