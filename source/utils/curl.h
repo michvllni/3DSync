@@ -81,6 +81,10 @@ public:
     // answers the challenge; a single method is sent with the first request.
     void setUserPassword(const std::string &user, const std::string &password,
                          long methods = CURLAUTH_ANY);
+    // OAuth bearer token, sent with every request until changed ("" stops
+    // it).  libcurl drops it on a redirect to another host, which a header
+    // set by hand would not have had done for it everywhere.
+    void setBearerToken(const std::string &token);
     // Override the HTTP method (PROPFIND, MKCOL, DELETE, …).
     void setCustomRequest(const char *method);
     // Request headers only, no body (HTTP HEAD, or FTP MDTM/SIZE).
@@ -122,6 +126,10 @@ public:
     // this before every request, so a retry never appends a fresh response to
     // a partial or error body.
     void rewindDownloadFile();
+    // What the last response wrote to the download file, at most max bytes:
+    // an error body (a Drive 403's reason) went there instead of into
+    // getResponse().
+    std::string downloadedBody(size_t max) const;
     // Bytes of the last response written to the download file, which
     // finishDownload() checks against what reached the card.
     long long downloadedBytes() const { return _downloaded; }
@@ -145,6 +153,7 @@ private:
     std::string _postData;
     std::string _userPassword;
     std::string _responseData;
+    std::string _bearer; // CURLOPT_XOAUTH2_BEARER keeps only the pointer
     bool _responseTooLarge = false;
     std::string _rawHeaders;
     // Kept so a failure can say which request failed: libcurl will not hand

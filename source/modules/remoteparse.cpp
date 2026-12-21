@@ -328,3 +328,43 @@ std::string driveRefreshRequest(const std::string &clientId, const std::string &
     url = GOOGLE_TOKEN_URL;
     return body + "&client_id=" + formValue(clientId) + "&client_secret=" + formValue(clientSecret);
 }
+
+DriveErrorAction driveErrorAction(long status, const std::string &reason,
+                                  bool attemptsLeft, bool canRefresh)
+{
+    bool rateLimited = status == 429 ||
+                       (status == 403 && (reason == "rateLimitExceeded" ||
+                                          reason == "userRateLimitExceeded"));
+    if (rateLimited)
+        return attemptsLeft ? DRIVE_RETRY_RATE : DRIVE_THIS_FILE;
+    if (status >= 500 && status < 600)
+        return attemptsLeft ? DRIVE_RETRY_SERVER : DRIVE_THIS_FILE;
+    if (status == 401)
+        return canRefresh ? DRIVE_REFRESH : DRIVE_FATAL_AUTH;
+    if (status == 403)
+    {
+        // About this file alone: a Google Doc (no bytes), one flagged as
+        // abuse, one drive.file was never given, one whose owner forbids
+        // downloads.  Every other 403 says the same for every request.
+        if (reason == "fileNotDownloadable" || reason == "cannotDownloadFile" ||
+            reason == "cannotDownloadAbusiveFile" || reason == "appNotAuthorizedToFile" ||
+            reason == "insufficientFilePermissions")
+            return DRIVE_THIS_FILE;
+        return DRIVE_FATAL_ACCESS;
+    }
+    return DRIVE_THIS_FILE;
+}
+
+bool driveIsGoogleNative(const std::string &mimeType)
+{
+    static const std::string prefix = "application/vnd.google-apps.";
+    return mimeType.compare(0, prefix.size(), prefix) == 0 &&
+           mimeType != "application/vnd.google-apps.folder";
+}
+
+std::string driveErrorReason(const std::string &body)
+{
+    std::vector<std::string> errors;
+    jsonSplitArray(body, "errors", errors);
+    return errors.empty() ? std::string() : jsonString(errors[0], "reason");
+}

@@ -2,6 +2,7 @@
 #include "pathutil.h"
 #include "urlutil.h"
 
+#include <algorithm>
 #include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -758,6 +759,21 @@ void Curl::rewindDownloadFile()
     _downloaded = 0;
 }
 
+std::string Curl::downloadedBody(size_t max) const
+{
+    std::string body;
+    if (!_downloadFile)
+        return body;
+    fflush(_downloadFile);
+    long end = ftell(_downloadFile);
+    if (end <= 0 || fseek(_downloadFile, 0, SEEK_SET) != 0)
+        return body;
+    body.resize(std::min((size_t)end, max));
+    body.resize(fread(&body[0], 1, body.size(), _downloadFile));
+    fseek(_downloadFile, end, SEEK_SET);
+    return body;
+}
+
 void Curl::setPatch()
 {
     curl_easy_setopt(_curl, CURLOPT_CUSTOMREQUEST, "PATCH");
@@ -783,6 +799,13 @@ void Curl::setUserPassword(const std::string &user, const std::string &password,
     _userPassword = user + ":" + password;
     curl_easy_setopt(_curl, CURLOPT_USERPWD, _userPassword.c_str());
     curl_easy_setopt(_curl, CURLOPT_HTTPAUTH, methods);
+}
+
+void Curl::setBearerToken(const std::string &token)
+{
+    _bearer = token;
+    curl_easy_setopt(_curl, CURLOPT_XOAUTH2_BEARER, _bearer.empty() ? (const char *)NULL : _bearer.c_str());
+    curl_easy_setopt(_curl, CURLOPT_HTTPAUTH, _bearer.empty() ? CURLAUTH_NONE : CURLAUTH_BEARER);
 }
 
 void Curl::setCustomRequest(const char *method)

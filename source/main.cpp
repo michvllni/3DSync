@@ -341,8 +341,9 @@ static void transferPlanned(std::list<PlannedEntry> &planned, std::vector<Active
             printf("%s\n", line.c_str());
         for (auto &legacy : pe.legacy)
         {
-            // Drive's own upload decides per file as it goes.
-            printf("  every file, uploaded\n    to %s\n", legacy.second.c_str());
+            // Drive's own upload decides per file as it goes: a file whose
+            // checksum matches the one on Drive is left alone.
+            printf("  every changed file, uploaded\n    to %s\n", legacy.second.c_str());
             uploads += (int)pe.entry->localFiles.size();
         }
     }
@@ -371,7 +372,7 @@ static void transferPlanned(std::list<PlannedEntry> &planned, std::vector<Active
         for (auto &legacy : pe.legacy)
             if (!ui.cancelRequested() && !legacy.first->hasFatalError())
                 legacy.first->legacyUpload(pe.entry->localBase, pe.entry->remoteName,
-                                           pe.entry->localFiles, ui);
+                                           pe.entry->localFiles, ui, summary, legacy.second);
         // As in syncAllEntries(): an unattended pass is the likeliest to end
         // with a flat battery, and loses this entry's records at most.
         manifest.saveIfChanged();
@@ -463,7 +464,8 @@ static void syncAllEntries(std::vector<ActiveRemote> remotes,
                 continue;
             }
             if (!review && uploadOnly && !readOnly &&
-                r->provider->legacyUpload(entry.localBase, entry.remoteName, entry.localFiles, ui))
+                r->provider->legacyUpload(entry.localBase, entry.remoteName, entry.localFiles, ui,
+                                          summary, r->name))
                 continue;
             // A backup only ever receives and a source is never written to,
             // whatever the entry.

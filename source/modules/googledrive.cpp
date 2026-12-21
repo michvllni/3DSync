@@ -1,5 +1,6 @@
 #include "googledrive.h"
 
+#include "../utils/cancel.h"
 #include "../utils/debug.h"
 #include "../utils/fsutil.h"
 #include "../utils/hash.h"
@@ -29,113 +30,8 @@ bool GoogleDrive::ensureToken()
     // 'token=' INI field) expire after 1 hour and must not be reused blindly.
     if (!_refreshToken.empty())
         return _refreshAccessToken();
+    _curl.setBearerToken(_token);
     return !_token.empty();
-}
-
-bool GoogleDrive::upload(std::map<std::pair<std::string, std::string>, std::vector<std::string>> paths,
-                         SyncUi &ui)
-{
-    if (!ensureToken())
-    {
-        printf("Cannot upload: no Google Drive access token.\n");
-        return false;
-    }
-
-    for (auto item : paths)
-    {
-        // Determine the target Drive folder for this path group.
-        // The name (item.first.second) is used as a subfolder on Drive;
-        // if empty, files land directly in _folderId (or Drive root).
-        std::string groupName = item.first.second;
-        std::string targetFolderId = _folderId.empty() ? "root" : _folderId;
-        if (!groupName.empty())
-        {
-            size_t start = 0;
-            while (start < groupName.size())
-            {
-                size_t end = groupName.find('/', start);
-                if (end == std::string::npos)
-                    end = groupName.size();
-                std::string segment = groupName.substr(start, end - start);
-                if (!segment.empty())
-                {
-                    std::string segId = _findOrCreateFolder(segment, targetFolderId);
-                    if (segId.empty())
-                        break; // keep whatever level we reached
-                    targetFolderId = segId;
-                }
-                start = end + 1;
-            }
-        }
-
-        for (auto path : item.second)
-        {
-            // Asked of the UI rather than read from the buttons here: the sync
-            // runs on a worker thread, and only the UI thread may scan input.
-            if (ui.cancelRequested())
-            {
-                printf("Upload cancelled by user\n");
-                return false;
-            }
-
-            std::string localPath = item.first.first + path;
-            printf("Uploading %s to Google Drive\n", localPath.c_str());
-            FILE *file = fopen(localPath.c_str(), "rb");
-            if (file == NULL)
-            {
-                printf("Failed to open %s: %s\n", localPath.c_str(), strerror(errno));
-                continue;
-            }
-            debugf("legacy upload %s -> folder %s\n", localPath.c_str(),
-                   targetFolderId.c_str());
-
-            std::string fileContents = _readFile(file);
-            std::string boundary = "3DSyncGoogleDriveBoundary" + std::to_string(_uploadCount++);
-            while (fileContents.find(boundary) != std::string::npos)
-            {
-                boundary += "x";
-            }
-            // File is placed inside the group folder; use only its own name (flat).
-            std::string fileName = _driveFileName(path);
-            std::string metadata = "{\"name\":\"" + _jsonEscape(fileName) + "\"";
-            if (!targetFolderId.empty())
-            {
-                metadata += ",\"parents\":[\"" + _jsonEscape(targetFolderId) + "\"]";
-            }
-            metadata += "}";
-
-            std::string body = "--" + boundary + "\r\n";
-            body += "Content-Type: application/json; charset=UTF-8\r\n\r\n";
-            body += metadata + "\r\n";
-            body += "--" + boundary + "\r\n";
-            body += "Content-Type: application/octet-stream\r\n\r\n";
-            body += fileContents;
-            body += "\r\n--" + boundary + "--\r\n";
-
-            std::string auth("Authorization: Bearer " + _token);
-            std::string contentType("Content-Type: multipart/related; boundary=" + boundary);
-            struct curl_slist *headers = NULL;
-            headers = curl_slist_append(headers, auth.c_str());
-            headers = curl_slist_append(headers, contentType.c_str());
-            headers = curl_slist_append(headers, "Expect:");
-            _curl.setURL(std::string("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart"));
-            _curl.setHeaders(headers);
-            _curl.setPostData(body);
-            if (_performWithRetry() != 0)
-            {
-                printf("Google Drive upload failed for %s\n", localPath.c_str());
-                debugf("  HTTP %ld\n", _curl.getStatusCode());
-            }
-            curl_slist_free_all(headers);
-            fclose(file);
-            printf("\n");
-
-            if (hasFatalError())
-                return false;
-        }
-    }
-
-    return true;
 }
 
 std::string GoogleDrive::_findOrCreateFolder(const std::string &name, const std::string &parentId)
@@ -148,81 +44,79 @@ std::string GoogleDrive::_findOrCreateFolder(const std::string &name, const std:
     if (it != _folderCache.end())
         return it->second;
 
-    // Escape single quotes in the name for Drive query language
-    std::string safeName = name;
-    size_t pos = 0;
-    while ((pos = safeName.find('\'', pos)) != std::string::npos)
+    // Drive's query language quotes with ' and escapes with a backslash.
+    std::string safeName;
+    for (char c : name)
     {
-        safeName.replace(pos, 1, "\\'");
-        pos += 2;
+        if (c == '\\' || c == '\'')
+            safeName += '\\';
+        safeName += c;
     }
-
     std::string query = "name='" + safeName + "'"
-                                              " and mimeType='application/vnd.google-apps.folder'"
-                                              " and '" +
-                        parentId + "' in parents"
-                                   " and trashed=false";
-    std::string url = "https://www.googleapis.com/drive/v3/files"
-                      "?fields=files(id)&q=" +
-                      _urlEncode(query);
+                        " and mimeType='application/vnd.google-apps.folder'"
+                        " and '" + parentId + "' in parents and trashed=false";
+    std::string searchUrl = "https://www.googleapis.com/drive/v3/files"
+                            "?fields=files(id)&q=" + _urlEncode(query);
 
-    std::string auth = "Authorization: Bearer " + _token;
-    struct curl_slist *headers = NULL;
-    headers = curl_slist_append(headers, auth.c_str());
-    _curl.setURL(url);
-    _curl.setHeaders(headers);
-    _curl.resetToGet();
-    int result = _performWithRetry();
-    curl_slist_free_all(headers);
-
-    std::string folderId;
-    if (result == 0)
-        folderId = _extractJsonString(_curl.getResponse(), "id");
-    else
-        debugf("folder search for '%s' failed (%d), assuming it is missing\n",
-               name.c_str(), result);
-
-    if (folderId.empty())
+    // Search, create only after a search that worked and found nothing, and
+    // search again when the create broke off: it may have been made all the
+    // same, and creating twice would leave two folders of the same name.  A
+    // failure is never cached and never falls back to the parent: that
+    // synced the folder above, up to all of My Drive (#60 B6).
+    for (int round = 0; round < 2; round++)
     {
-        // Not found (or search failed) — create it
-        printf("Creating Drive folder: %s\n", name.c_str());
-        std::string body = "{\"name\":\"" + _jsonEscape(name) + "\""
-                                                                ",\"mimeType\":\"application/vnd.google-apps.folder\""
-                                                                ",\"parents\":[\"" +
-                           _jsonEscape(parentId) + "\"]}";
+        _curl.setURL(searchUrl);
+        _curl.setHeaders(NULL);
+        _curl.resetToGet();
+        if (_performWithRetry() != 0)
+        {
+            if (!_fatalError && !transferCancelled())
+                printf("Drive: cannot look up the folder\n  %s\n", printableName(name).c_str());
+            return "";
+        }
+        std::vector<std::string> found;
+        jsonSplitArray(_curl.getResponse(), "files", found);
+        if (!found.empty())
+        {
+            if (found.size() > 1)
+                debugf("%d Drive folders named '%s' in %s; using the first\n",
+                       (int)found.size(), name.c_str(), parentId.c_str());
+            std::string folderId = jsonString(found[0], "id");
+            if (folderId.empty())
+                return "";
+            _folderCache[cacheKey] = folderId;
+            return folderId;
+        }
+        if (round == 1)
+            break; // created, it said, yet not there
 
-        headers = NULL;
-        headers = curl_slist_append(headers, auth.c_str());
-        headers = curl_slist_append(headers, "Content-Type: application/json");
-        _curl.setURL("https://www.googleapis.com/drive/v3/files");
+        printf("Creating Drive folder: %s\n", printableName(name).c_str());
+        std::string body = "{\"name\":\"" + jsonEscape(name) + "\""
+                           ",\"mimeType\":\"application/vnd.google-apps.folder\""
+                           ",\"parents\":[\"" + jsonEscape(parentId) + "\"]}";
+        struct curl_slist *headers = curl_slist_append(NULL, "Content-Type: application/json");
+        _curl.setURL("https://www.googleapis.com/drive/v3/files?fields=id");
         _curl.setHeaders(headers);
         _curl.setPostData(body);
-        result = _performWithRetry();
+        int result = _performOn(_curl, DRIVE_REQ_AUTH | DRIVE_REQ_ONCE);
         curl_slist_free_all(headers);
-
         if (result == 0)
         {
-            folderId = _extractJsonString(_curl.getResponse(), "id");
-            if (folderId.empty())
-                debugBody("create folder response", _curl.getResponse());
+            std::string folderId = jsonString(_curl.getResponse(), "id");
+            if (!folderId.empty())
+            {
+                _folderCache[cacheKey] = folderId;
+                return folderId;
+            }
+            debugBody("create folder response", _curl.getResponse());
         }
-        else
-            debugf("creating folder '%s' failed (%d)\n", name.c_str(), result);
+        if (_fatalError || transferCancelled())
+            return "";
+        debugf("creating folder '%s' returned %d; looking again\n", name.c_str(), result);
+        svcSleepThread(2000000000LL);
     }
-
-    if (folderId.empty())
-    {
-        printf("Warning: Drive folder '%s'\n", name.c_str());
-        printf("  could not be found or created; uploading\n");
-        printf("  to its parent folder instead.\n");
-        // The failure is cached like a success, so every later file under this
-        // folder silently lands in the parent without another warning.
-        debugf("caching '%s' as unresolved for the rest of the run\n",
-               cacheKey.c_str());
-    }
-
-    _folderCache[cacheKey] = folderId;
-    return folderId;
+    printf("Drive: cannot create the folder\n  %s\n", printableName(name).c_str());
+    return "";
 }
 
 bool GoogleDrive::_refreshAccessToken()
@@ -234,32 +128,34 @@ bool GoogleDrive::_refreshAccessToken()
     std::string body = driveRefreshRequest(_clientId, _clientSecret, _refreshToken, url);
     debugf("token refresh via %s\n", url.c_str());
 
+    // Its own handle, which never carries the access token: a refresh in the
+    // middle of a request leaves that request's state on _curl untouched.
     struct curl_slist *headers = NULL;
     headers = curl_slist_append(headers, "Content-Type: application/x-www-form-urlencoded");
-    _curl.setURL(url);
-    _curl.setHeaders(headers);
-    _curl.setPostData(body);
-    int result = _performWithRetry();
+    _tokenCurl.setURL(url);
+    _tokenCurl.setHeaders(headers);
+    _tokenCurl.setPostData(body);
+    int result = _performOn(_tokenCurl, 0);
     curl_slist_free_all(headers);
 
     // Earliest point at which a server clock is available, so clock-skew
     // detection has something to compare against before the first transfer.
-    std::string date = _curl.getResponseHeader("Date");
+    std::string date = _tokenCurl.getResponseHeader("Date");
     if (!date.empty())
         _lastServerTime = date;
 
     if (result != 0)
     {
         printf("Token refresh request failed\n");
-        debugf("token refresh returned %d (HTTP %ld)\n", result, _curl.getStatusCode());
+        debugf("token refresh returned %d (HTTP %ld)\n", result, _tokenCurl.getStatusCode());
         // Google's answer and the Worker's share this shape.
-        std::string error = jsonString(_curl.getResponse(), "error");
+        std::string error = jsonString(_tokenCurl.getResponse(), "error");
         if (error == "invalid_grant")
         {
             printf("  The login has expired or was revoked.\n");
             printf("  Log in again with the configurator.\n");
         }
-        else if (_clientSecret.empty() && _curl.getStatusCode() == 503)
+        else if (_clientSecret.empty() && _tokenCurl.getStatusCode() == 503)
         {
             printf("  3DSync's Google sign-in is not\n");
             printf("  available right now; try again later.\n");
@@ -267,35 +163,18 @@ bool GoogleDrive::_refreshAccessToken()
         return false;
     }
 
-    std::string accessToken = _extractJsonString(_curl.getResponse(), "access_token");
+    std::string accessToken = jsonString(_tokenCurl.getResponse(), "access_token");
     if (accessToken.empty())
     {
         printf("Failed to parse access_token from refresh response\n");
-        debugBody("refresh response", _curl.getResponse());
+        debugBody("refresh response", _tokenCurl.getResponse());
         return false;
     }
 
     _token = accessToken;
+    _curl.setBearerToken(_token);
     printf("Google Drive access token refreshed successfully\n");
     return true;
-}
-
-std::string GoogleDrive::_extractJsonString(const std::string &json, const std::string &key)
-{
-    // Handle both compact ("key":"value") and spaced ("key": "value") JSON
-    for (const char *sep : {"\":\"", "\": \""})
-    {
-        std::string search = "\"" + key + sep;
-        size_t pos = json.find(search);
-        if (pos != std::string::npos)
-        {
-            pos += search.size();
-            size_t end = json.find('"', pos);
-            if (end != std::string::npos)
-                return json.substr(pos, end - pos);
-        }
-    }
-    return "";
 }
 
 std::string GoogleDrive::_urlEncode(const std::string &value)
@@ -315,50 +194,6 @@ std::string GoogleDrive::_urlEncode(const std::string &value)
         }
     }
     return result;
-}
-
-std::string GoogleDrive::_jsonEscape(std::string value)
-{
-    std::string escaped;
-    for (auto character : value)
-    {
-        switch (character)
-        {
-        case '"':
-        case '\\':
-            escaped += '\\';
-            escaped += character;
-            break;
-        case '\b':
-            escaped += "\\b";
-            break;
-        case '\f':
-            escaped += "\\f";
-            break;
-        case '\n':
-            escaped += "\\n";
-            break;
-        case '\r':
-            escaped += "\\r";
-            break;
-        case '\t':
-            escaped += "\\t";
-            break;
-        default:
-            if ((unsigned char)character < 0x20)
-            {
-                char buffer[7];
-                snprintf(buffer, sizeof(buffer), "\\u%04x", (unsigned char)character);
-                escaped += buffer;
-            }
-            else
-            {
-                escaped += character;
-            }
-            break;
-        }
-    }
-    return escaped;
 }
 
 std::string GoogleDrive::_driveFileName(std::string path)
@@ -409,22 +244,22 @@ std::string GoogleDrive::_readFile(FILE *file)
 }
 
 // ---------------------------------------------------------------------------
-// _performWithRetry  — wraps _curl.perform() with up to 3 attempts.
-// Classifies errors and sets _fatalError for conditions that will affect every
-// subsequent request (401 auth failure, 403 API-disabled / permission denied).
-// Returns 0 on success, negative on fatal error, positive HTTP status on
-// per-file / transient errors.
+// _performOn  — see the header.  Sets _fatalError for conditions that will
+// affect every later request: a 401 a refresh did not cure, a 403 for the
+// whole account, a certificate or redirect refused, a server gone.
 // ---------------------------------------------------------------------------
-int GoogleDrive::_performWithRetry()
+int GoogleDrive::_performOn(Curl &c, int flags)
 {
     // Fast-fail: a previous call already hit a fatal error.
     if (_fatalError)
         return -1;
 
+    bool once = (flags & DRIVE_REQ_ONCE) != 0;
+    bool refreshed = false;
     for (int attempt = 0; attempt < 3; attempt++)
     {
-        int curlRes = _curl.perform();
-        long status = _curl.getStatusCode();
+        int curlRes = c.perform();
+        long status = c.getStatusCode();
         // Any answer from the server: it is still there (ConnectionFailures).
         // A status counts even with a transport error: a server that sends
         // 413 and closes during a PUT answered.
@@ -433,11 +268,11 @@ int GoogleDrive::_performWithRetry()
 
         if (Curl::wasCancelled(curlRes))
         {
-            debugf("  stopped by START: %s\n", _curl.getURL().c_str());
+            debugf("  stopped by START: %s\n", c.getURL().c_str());
             return curlRes;
         }
         std::string refusedTo;
-        if (_curl.redirectRefused(curlRes, refusedTo))
+        if (c.redirectRefused(curlRes, refusedTo))
         {
             Curl::printRedirectRefused(displayName(), refusedTo);
             _fatalError = true;
@@ -451,22 +286,21 @@ int GoogleDrive::_performWithRetry()
         }
         if (Curl::isCertificateError(curlRes))
         {
-            _curl.printCertificateHelp(displayName().c_str(), curlRes, false);
+            c.printCertificateHelp(displayName().c_str(), curlRes, false);
             _fatalError = true;
             return curlRes;
         }
         // Past the in-memory cap: it would stop there again (curl.cpp says so).
-        if (_curl.responseTooLarge())
+        if (c.responseTooLarge())
             return curlRes;
         // Network-level failure (timeout, DNS, TLS, …)
         if (curlRes != 0)
         {
             printf("  Network error (attempt %d/3):\n", attempt + 1);
             printf("    %s\n", curl_easy_strerror((CURLcode)curlRes));
-            debugf("  %s\n", _curl.getURL().c_str());
-            if (attempt < 2)
+            debugf("  %s\n", c.getURL().c_str());
+            if (attempt < 2 && !once)
             {
-                _curl.rewindDownloadFile();   // discard any partial body written to temp file
                 svcSleepThread(2000000000LL); // 2 s back-off
                 continue;
             }
@@ -479,54 +313,57 @@ int GoogleDrive::_performWithRetry()
         if (status >= 200 && status < 300)
             return 0;
 
-        // Extract Drive error message from the response body for display.
-        // (getResponse() returns "" when the body was streamed to a file.)
-        std::string errMsg = _extractJsonString(_curl.getResponse(), "message");
-        printf(CONSOLE_RED "  Drive API error: HTTP %ld" CONSOLE_RESET "\n", status);
-        if (!errMsg.empty())
-            printf(CONSOLE_RED "  %s" CONSOLE_RESET "\n", printableName(errMsg).c_str());
-        debugf("  %s (attempt %d/3)\n", _curl.getURL().c_str(), attempt + 1);
-        if (errMsg.empty())
-            debugf("  the response carried no \"message\" field\n");
+        // The error body: in the response, or, for a download, in its file
+        // (a 403's reason said nothing before, and every 403 was fatal).
+        std::string body = c.getResponse();
+        if (body.empty())
+            body = c.downloadedBody(16 * 1024);
+        std::string reason = driveErrorReason(body);
+        std::string errMsg = jsonString(body, "message");
+        bool canRefresh = (flags & DRIVE_REQ_AUTH) && !refreshed && !_refreshToken.empty();
+        DriveErrorAction action = driveErrorAction(status, reason, attempt < 2 && !once, canRefresh);
 
-        // Rate-limited — retry after a wait
-        if (status == 429 && attempt < 2)
+        // An access token that ran out an hour into the run is not an error.
+        if (action != DRIVE_REFRESH)
         {
+            printf(CONSOLE_RED "  Drive API error: HTTP %ld" CONSOLE_RESET "\n", status);
+            if (!errMsg.empty())
+                printf(CONSOLE_RED "  %s" CONSOLE_RESET "\n", printableName(errMsg).c_str());
+        }
+        debugf("  %s (attempt %d/3, reason \"%s\")\n", c.getURL().c_str(), attempt + 1,
+               reason.c_str());
+
+        switch (action)
+        {
+        case DRIVE_RETRY_RATE:
             printf("  Rate limited, waiting 10 seconds...\n");
-            _curl.rewindDownloadFile(); // discard error body written to temp file
             svcSleepThread(10000000000LL);
             continue;
-        }
-
-        // Fatal: authentication failure
-        if (status == 401)
-        {
+        case DRIVE_RETRY_SERVER:
+            printf("  Drive busy, waiting 5 seconds...\n");
+            svcSleepThread(5000000000LL);
+            continue;
+        case DRIVE_REFRESH:
+            // Access tokens last an hour; the one from connect() runs out on a
+            // long run.  Once per request, and not counted as an attempt.
+            debugf("  access token refused (HTTP 401): refreshing it\n");
+            refreshed = true;
+            if (!_refreshAccessToken())
+            {
+                printf(CONSOLE_RED "  FATAL: the Drive login could not be renewed." CONSOLE_RESET "\n");
+                _fatalError = true;
+                return -401;
+            }
+            attempt--;
+            continue;
+        case DRIVE_FATAL_AUTH:
             printf(CONSOLE_RED "  FATAL: Authentication failed." CONSOLE_RESET "\n");
             printf("  Your refresh token may be invalid or revoked.\n");
             printf("  Re-run the configurator to get a new one.\n");
             _fatalError = true;
             return -401;
-        }
-
-        // HTTP 403: distinguish retryable quota errors from unrecoverable failures.
-        // (getResponse() returns "" for downloads since the body went to the temp
-        // file — in that case reason is empty and we treat the 403 as fatal.)
-        if (status == 403)
-        {
-            std::string reason = _extractJsonString(_curl.getResponse(), "reason");
-
-            if ((reason == "rateLimitExceeded" || reason == "userRateLimitExceeded") && attempt < 2)
-            {
-                printf("  Rate limited (403), waiting 10 seconds...\n");
-                _curl.rewindDownloadFile();
-                svcSleepThread(10000000000LL);
-                continue;
-            }
-
+        case DRIVE_FATAL_ACCESS:
             printf(CONSOLE_RED "  FATAL: Access denied (HTTP 403)." CONSOLE_RESET "\n");
-            if (reason.empty())
-                debugf("  no reason in the body (a download streams it to the "
-                       "temp file), so the 403 is taken as fatal\n");
             if (reason == "accessNotConfigured")
             {
                 printf("  The Drive API is not enabled in your\n");
@@ -542,12 +379,12 @@ int GoogleDrive::_performWithRetry()
             }
             _fatalError = true;
             return -403;
+        case DRIVE_THIS_FILE:
+        default:
+            return (int)status;
         }
-
-        // Per-file / transient error
-        return (int)status;
     }
-    debugf("  giving up on %s after 3 attempts\n", _curl.getURL().c_str());
+    debugf("  giving up on %s after 3 attempts\n", c.getURL().c_str());
     return -1; // exhausted retries
 }
 
@@ -566,7 +403,8 @@ bool GoogleDrive::hasFatalError() const { return _fatalError; }
 
 // ---------------------------------------------------------------------------
 // ensureFolderPath  — resolves or creates each '/'-separated segment of path
-// under _folderId, returning the Drive ID of the deepest folder.
+// under _folderId, returning the Drive ID of the deepest folder, or "" when
+// any of them could not be found or created.
 // ---------------------------------------------------------------------------
 std::string GoogleDrive::ensureFolderPath(const std::string &path)
 {
@@ -586,9 +424,10 @@ std::string GoogleDrive::ensureFolderPath(const std::string &path)
         std::string segment = path.substr(start, end - start);
         if (!segment.empty())
         {
+            // Never the level reached so far: that would sync the parent.
             std::string id = _findOrCreateFolder(segment, current);
             if (id.empty())
-                break;
+                return "";
             current = id;
         }
         start = end + 1;
@@ -618,18 +457,15 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
         if (!pageToken.empty())
             url += "&pageToken=" + _urlEncode(pageToken);
 
-        std::string auth = "Authorization: Bearer " + _token;
-        struct curl_slist *headers = NULL;
-        headers = curl_slist_append(headers, auth.c_str());
         _curl.setURL(url);
-        _curl.setHeaders(headers);
+        _curl.setHeaders(NULL);
         _curl.resetToGet();
         int res = _performWithRetry();
-        curl_slist_free_all(headers);
 
         if (res != 0)
         {
-            printf("Drive list failed for folder %s\n", folderId.c_str());
+            if (!_fatalError && !transferCancelled())
+                printf("Drive list failed for folder %s\n", folderId.c_str());
             // A listing with a page or a folder missing must not pass for the
             // whole: its files would look absent on Drive, and be uploaded as
             // same-named duplicates over a version nobody compared.  list()
@@ -649,7 +485,7 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
         }
 
         std::string response = _curl.getResponse();
-        pageToken = _extractJsonString(response, "nextPageToken");
+        pageToken = jsonString(response, "nextPageToken");
 
         // Drive omits "files" for an empty folder.  Split string-aware: a '}'
         // in a file name must not cut its object short, which would drop the
@@ -661,13 +497,20 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
         for (const std::string &obj : objects)
         {
             DriveFileInfo info;
-            info.id = _extractJsonString(obj, "id");
-            info.name = _extractJsonString(obj, "name");
-            info.md5 = _extractJsonString(obj, "md5Checksum");
-            info.modifiedTime = _extractJsonString(obj, "modifiedTime");
-            info.size = parseListedSize(_extractJsonString(obj, "size"));
-            std::string mime = _extractJsonString(obj, "mimeType");
+            info.id = jsonString(obj, "id");
+            info.name = jsonString(obj, "name");
+            info.md5 = jsonString(obj, "md5Checksum");
+            info.modifiedTime = jsonString(obj, "modifiedTime");
+            info.size = parseListedSize(jsonString(obj, "size"));
+            std::string mime = jsonString(obj, "mimeType");
             info.isFolder = (mime == "application/vnd.google-apps.folder");
+            // A Google Doc, Sheet or shortcut has no bytes to sync: listed, it
+            // looked changed every run and its download stopped Drive (#60 S7).
+            if (driveIsGoogleNative(mime))
+            {
+                debugf("left out: %s (%s)\n", printableName(info.name).c_str(), mime.c_str());
+                continue;
+            }
 
             if (!info.id.empty() && !info.name.empty())
                 result.push_back(info);
@@ -750,7 +593,6 @@ std::string GoogleDrive::syncUpload(const std::string &rootFolderId,
         std::string dirPart = trimmed.substr(0, lastSlash);
         fileName = trimmed.substr(lastSlash + 1);
 
-        // Create intermediate folders
         size_t start = 0;
         while (start < dirPart.size())
         {
@@ -762,10 +604,7 @@ std::string GoogleDrive::syncUpload(const std::string &rootFolderId,
             {
                 std::string id = _findOrCreateFolder(seg, parentFolderId);
                 if (id.empty())
-                {
-                    printf("syncUpload: cannot create folder '%s'\n", seg.c_str());
-                    return "";
-                }
+                    return ""; // _findOrCreateFolder() said why
                 parentFolderId = id;
             }
             start = end + 1;
@@ -776,106 +615,40 @@ std::string GoogleDrive::syncUpload(const std::string &rootFolderId,
         fileName = trimmed;
     }
 
-    FILE *file = fopen(localPath.c_str(), "rb");
-    if (!file)
+    struct stat st;
+    if (stat(localPath.c_str(), &st) != 0)
     {
         printf("syncUpload: cannot open %s: %s\n", localPath.c_str(), strerror(errno));
         return "";
     }
-    debugf("uploading %s to folder %s%s\n", relPath.c_str(), parentFolderId.c_str(),
-           existingId.empty() ? "" : " (update)");
-    std::string fileContents = _readFile(file);
-    fclose(file);
+    long long size = (long long)st.st_size;
+    debugf("uploading %s (%lld bytes) to folder %s%s\n", relPath.c_str(), size,
+           parentFolderId.c_str(), existingId.empty() ? "" : " (update)");
 
-    std::string boundary = "3DSyncBoundary" + std::to_string(_uploadCount++);
-    while (fileContents.find(boundary) != std::string::npos)
-        boundary += "x";
-
-    // Metadata part
-    std::string metadata = "{\"name\":\"" + _jsonEscape(fileName) + "\"";
-    if (existingId.empty())
-        metadata += ",\"parents\":[\"" + _jsonEscape(parentFolderId) + "\"]";
-    metadata += "}";
-
-    std::string body;
-    body += "--" + boundary + "\r\n";
-    body += "Content-Type: application/json; charset=UTF-8\r\n\r\n";
-    body += metadata + "\r\n";
-    body += "--" + boundary + "\r\n";
-    body += "Content-Type: application/octet-stream\r\n\r\n";
-    body += fileContents;
-    body += "\r\n--" + boundary + "--\r\n";
-
-    std::string auth = "Authorization: Bearer " + _token;
-    std::string contentType = "Content-Type: multipart/related; boundary=" + boundary;
-    struct curl_slist *headers = NULL;
-    headers = curl_slist_append(headers, auth.c_str());
-    headers = curl_slist_append(headers, contentType.c_str());
-    headers = curl_slist_append(headers, "Expect:");
-
-    std::string url = "https://www.googleapis.com/upload/drive/v3/files";
-    if (existingId.empty())
-    {
-        url += "?uploadType=multipart&fields=id,md5Checksum";
-    }
+    std::string response;
+    int res;
+    if (!existingId.empty() && size <= DRIVE_MULTIPART_MAX)
+        res = _multipartUpdate(existingId, fileName, localPath, response);
     else
-    {
-        url += "/" + existingId + "?uploadType=multipart&fields=id,md5Checksum";
-    }
+        res = _resumableUpload(existingId, fileName, parentFolderId, localPath, size, response);
 
-    _curl.setURL(url);
-    _curl.setHeaders(headers);
-    _curl.setPostData(body);
-    if (!existingId.empty())
-        _curl.setPatch();
-    int res = _performWithRetry();
-    if (!existingId.empty())
-        _curl.clearCustomRequest();
-    curl_slist_free_all(headers);
+    // The Drive copy was deleted since the last run: create it again.
+    if (res == 404 && !existingId.empty() && !_fatalError)
+    {
+        printf("  Drive file %s gone, uploading it as new\n", existingId.c_str());
+        res = _resumableUpload("", fileName, parentFolderId, localPath, size, response);
+    }
 
     if (res != 0)
     {
-        // If a PATCH failed because the Drive file no longer exists (e.g. the
-        // user deleted it on Drive), fall back to creating a new file.
-        if (!existingId.empty() && _curl.getStatusCode() == 404)
-        {
-            printf("  Drive file %s gone, retrying as new upload\n", existingId.c_str());
-            url = "https://www.googleapis.com/upload/drive/v3/files"
-                  "?uploadType=multipart&fields=id,md5Checksum";
-            // Re-add parents to metadata now that we're creating a new file
-            std::string newMetadata = "{\"name\":\"" + _jsonEscape(fileName) +
-                                      "\",\"parents\":[\"" + _jsonEscape(parentFolderId) + "\"]}";
-            std::string newBody;
-            newBody += "--" + boundary + "\r\n";
-            newBody += "Content-Type: application/json; charset=UTF-8\r\n\r\n";
-            newBody += newMetadata + "\r\n";
-            newBody += "--" + boundary + "\r\n";
-            newBody += "Content-Type: application/octet-stream\r\n\r\n";
-            newBody += fileContents;
-            newBody += "\r\n--" + boundary + "--\r\n";
-
-            struct curl_slist *retryHeaders = NULL;
-            retryHeaders = curl_slist_append(retryHeaders, auth.c_str());
-            retryHeaders = curl_slist_append(retryHeaders, contentType.c_str());
-            retryHeaders = curl_slist_append(retryHeaders, "Expect:");
-            _curl.setURL(url);
-            _curl.setHeaders(retryHeaders);
-            _curl.setPostData(newBody);
-            res = _performWithRetry();
-            curl_slist_free_all(retryHeaders);
-        }
-
-        if (res != 0)
-        {
+        if (!_fatalError && !transferCancelled())
             printf("syncUpload failed for %s\n", localPath.c_str());
-            debugf("  HTTP %ld for %s\n", _curl.getStatusCode(), relPath.c_str());
-            return "";
-        }
+        debugf("  %d (HTTP %ld) for %s\n", res, _curl.getStatusCode(), relPath.c_str());
+        return "";
     }
 
-    std::string response = _curl.getResponse();
-    std::string fileId = _extractJsonString(response, "id");
-    outMd5 = _extractJsonString(response, "md5Checksum");
+    std::string fileId = jsonString(response, "id");
+    outMd5 = jsonString(response, "md5Checksum");
     // Without an md5 the manifest records no tag, and the next run sees the
     // remote side as changed.
     if (outMd5.empty())
@@ -883,9 +656,180 @@ std::string GoogleDrive::syncUpload(const std::string &rootFolderId,
         debugf("no md5Checksum in the upload response for %s\n", relPath.c_str());
         debugBody("  upload response", response);
     }
-
-    // If Drive omitted md5Checksum (shouldn't happen for binary files), fall back to ""
     return fileId;
+}
+
+int GoogleDrive::_multipartUpdate(const std::string &existingId, const std::string &fileName,
+                                  const std::string &localPath, std::string &response)
+{
+    FILE *file = fopen(localPath.c_str(), "rb");
+    if (!file)
+    {
+        printf("syncUpload: cannot open %s: %s\n", localPath.c_str(), strerror(errno));
+        return -1;
+    }
+    std::string fileContents = _readFile(file);
+    bool readFailed = ferror(file) != 0;
+    fclose(file);
+    if (readFailed)
+    {
+        // Sent anyway, Drive would keep a truncated save.
+        printf("syncUpload: cannot read %s\n", localPath.c_str());
+        return -1;
+    }
+
+    std::string boundary = "3DSyncBoundary" + std::to_string(_uploadCount++);
+    while (fileContents.find(boundary) != std::string::npos)
+        boundary += "x";
+
+    std::string body;
+    body += "--" + boundary + "\r\n";
+    body += "Content-Type: application/json; charset=UTF-8\r\n\r\n";
+    body += "{\"name\":\"" + jsonEscape(fileName) + "\"}\r\n";
+    body += "--" + boundary + "\r\n";
+    body += "Content-Type: application/octet-stream\r\n\r\n";
+    body += fileContents;
+    body += "\r\n--" + boundary + "--\r\n";
+    fileContents.clear();
+    fileContents.shrink_to_fit();
+
+    std::string contentType = "Content-Type: multipart/related; boundary=" + boundary;
+    struct curl_slist *headers = NULL;
+    headers = curl_slist_append(headers, contentType.c_str());
+    headers = curl_slist_append(headers, "Expect:");
+
+    // A PATCH of the same bytes twice is the same file: safe to retry.
+    _curl.setURL("https://www.googleapis.com/upload/drive/v3/files/" + _urlEncode(existingId) +
+                 "?uploadType=multipart&fields=id,md5Checksum");
+    _curl.setHeaders(headers);
+    _curl.setPostData(body);
+    _curl.setPatch();
+    int res = _performWithRetry();
+    _curl.clearCustomRequest();
+    curl_slist_free_all(headers);
+    if (res == 0)
+        response = _curl.getResponse();
+    return res;
+}
+
+int GoogleDrive::_resumableUpload(const std::string &existingId, const std::string &fileName,
+                                  const std::string &parentId, const std::string &localPath,
+                                  long long size, std::string &response)
+{
+    // A session creates (or changes) the file only once every byte is in,
+    // so one that breaks off leaves nothing behind, and one whose last answer
+    // was lost is asked about rather than sent again (#60 S11).
+    for (int session = 0; session < 3; session++)
+    {
+        std::string metadata = "{\"name\":\"" + jsonEscape(fileName) + "\"";
+        if (existingId.empty())
+            metadata += ",\"parents\":[\"" + jsonEscape(parentId) + "\"]";
+        metadata += "}";
+        std::string url = "https://www.googleapis.com/upload/drive/v3/files";
+        if (!existingId.empty())
+            url += "/" + _urlEncode(existingId);
+        url += "?uploadType=resumable&fields=id,md5Checksum";
+
+        std::string length = "X-Upload-Content-Length: " + std::to_string(size);
+        struct curl_slist *headers = NULL;
+        headers = curl_slist_append(headers, "Content-Type: application/json; charset=UTF-8");
+        headers = curl_slist_append(headers, "X-Upload-Content-Type: application/octet-stream");
+        headers = curl_slist_append(headers, length.c_str());
+        _curl.setURL(url);
+        _curl.setHeaders(headers);
+        _curl.setPostData(metadata);
+        if (!existingId.empty())
+            _curl.setPatch();
+        int res = _performWithRetry();
+        _curl.clearCustomRequest();
+        curl_slist_free_all(headers);
+        if (res != 0)
+            return res; // a 404 for a file gone since: the caller creates it
+        std::string sessionUrl = _curl.getResponseHeader("Location");
+        if (sessionUrl.compare(0, 8, "https://") != 0)
+        {
+            printf("Drive: no upload session in the answer\n");
+            debugf("  Location: \"%s\"\n", sessionUrl.c_str());
+            return -1;
+        }
+
+        FILE *fp = fopen(localPath.c_str(), "rb");
+        if (!fp)
+        {
+            printf("syncUpload: cannot open %s: %s\n", localPath.c_str(), strerror(errno));
+            return -1;
+        }
+        headers = NULL;
+        headers = curl_slist_append(headers, "Content-Type: application/octet-stream");
+        headers = curl_slist_append(headers, "Expect:");
+        // The session URL is the authorisation: no access token, which could
+        // run out during a long upload, and a 401 here could not be answered
+        // by sending the streamed body again.
+        _curl.setBearerToken("");
+        _curl.setURL(sessionUrl);
+        _curl.setHeaders(headers);
+        _curl.setReadData(fp, (curl_off_t)size);
+        _curl.setCustomRequest("PUT");
+        res = _performOn(_curl, DRIVE_REQ_ONCE);
+        _curl.clearCustomRequest();
+        _curl.resetToGet();
+        _curl.setBearerToken(_token);
+        curl_slist_free_all(headers);
+        fclose(fp);
+
+        if (res == 0)
+        {
+            response = _curl.getResponse();
+            return 0;
+        }
+        long status = _curl.getStatusCode();
+        if (Curl::wasCancelled(res) || _fatalError)
+            return res;
+        // Broken off, or the server failed: did the bytes arrive anyway?
+        if (status == 0 || status >= 500 || status == 429)
+        {
+            svcSleepThread(2000000000LL);
+            if (_querySession(sessionUrl, size, response) == 0)
+            {
+                debugf("upload session complete after all\n");
+                return 0;
+            }
+            if (_fatalError || transferCancelled())
+                return -1;
+            debugf("upload session incomplete after %d (HTTP %ld); a new one\n", res, status);
+            continue;
+        }
+        return res; // a 4xx about this file
+    }
+    debugf("giving up on %s after 3 upload sessions\n", printableName(fileName).c_str());
+    return -1;
+}
+
+int GoogleDrive::_querySession(const std::string &sessionUrl, long long size,
+                               std::string &response)
+{
+    // An empty PUT that names the total: 200/201 with the file when it is
+    // complete, 308 with the range received so far when it is not.
+    std::string range = "Content-Range: bytes */" + std::to_string(size);
+    struct curl_slist *headers = curl_slist_append(NULL, range.c_str());
+    _curl.setBearerToken(""); // as for the upload itself
+    _curl.setURL(sessionUrl);
+    _curl.setHeaders(headers);
+    _curl.setPostData("");
+    _curl.setCustomRequest("PUT");
+    int res = _curl.perform();
+    long status = _curl.getStatusCode();
+    _curl.clearCustomRequest();
+    _curl.resetToGet();
+    _curl.setBearerToken(_token);
+    curl_slist_free_all(headers);
+    debugf("upload session status: curl %d, HTTP %ld\n", res, status);
+    if (res == 0 && (status == 200 || status == 201))
+    {
+        response = _curl.getResponse();
+        return 0;
+    }
+    return res != 0 ? res : (int)status;
 }
 
 // ---------------------------------------------------------------------------
@@ -902,23 +846,19 @@ bool GoogleDrive::downloadFile(const DriveFileInfo &file, const std::string &loc
     if (!fp)
         return false;
 
-    std::string url = "https://www.googleapis.com/drive/v3/files/" + file.id + "?alt=media";
-    std::string auth = "Authorization: Bearer " + _token;
-    struct curl_slist *headers = NULL;
-    headers = curl_slist_append(headers, auth.c_str());
-
+    std::string url = "https://www.googleapis.com/drive/v3/files/" + _urlEncode(file.id) +
+                      "?alt=media";
     _curl.setURL(url);
-    _curl.setHeaders(headers);
+    _curl.setHeaders(NULL);
     _curl.setDownloadFile(fp);
     _curl.resetToGet();
     int res = _performWithRetry();
     _curl.clearDownloadFile();
-    curl_slist_free_all(headers);
 
     if (res != 0)
     {
         fclose(fp);
-        if (!Curl::wasCancelled(res)) // START: the engine says so
+        if (!Curl::wasCancelled(res) && !_fatalError) // START: the engine says so
             printf("downloadFile failed for %s\n", localPath.c_str());
         debugf("download of Drive id %s returned %d (HTTP %ld)\n", file.id.c_str(),
                res, _curl.getStatusCode());
@@ -963,18 +903,14 @@ std::string GoogleDrive::_checkChosenFolder(const std::string &remoteName,
 {
     if (_fatalError)
         return "";
-    std::string auth = "Authorization: Bearer " + _token;
-    struct curl_slist *headers = NULL;
-    headers = curl_slist_append(headers, auth.c_str());
     _curl.setURL("https://www.googleapis.com/drive/v3/files/" + _urlEncode(folderId) +
                  "?fields=id,mimeType,trashed&supportsAllDrives=true");
-    _curl.setHeaders(headers);
+    _curl.setHeaders(NULL);
     _curl.resetToGet();
     int result = _performWithRetry();
-    curl_slist_free_all(headers);
 
-    const std::string &body = _curl.getResponse();
-    bool folder = result == 0 && _extractJsonString(body, "mimeType") == "application/vnd.google-apps.folder";
+    std::string body = _curl.getResponse();
+    bool folder = result == 0 && jsonString(body, "mimeType") == "application/vnd.google-apps.folder";
     if (folder && !jsonTrue(body, "trashed"))
     {
         debugf("%s: chosen Drive folder %s\n", remoteName.c_str(), folderId.c_str());
@@ -1052,19 +988,72 @@ bool GoogleDrive::hasLegacyUpload(const std::string &remoteName) const
 
 bool GoogleDrive::legacyUpload(const std::string &localBase,
                                const std::string &remoteName,
-                               const std::vector<std::string> &files, SyncUi &ui)
+                               const std::vector<std::string> &files, SyncUi &ui,
+                               SyncSummary &summary, const std::string &label)
 {
     if (!hasLegacyUpload(remoteName))
     {
         debugf("%s has a chosen Drive folder: no legacy upload\n", remoteName.c_str());
         return false;
     }
-    std::map<std::pair<std::string, std::string>, std::vector<std::string>> paths;
-    paths[std::make_pair(localBase, remoteName)] = files;
-    // The return value says only whether the run was cancelled or hit a fatal
-    // error, both of which the caller re-checks through hasFatalError(); a
-    // per-file failure never reaches it at all.
-    if (!upload(paths, ui))
-        debugf("legacy upload of %s stopped early\n", remoteName.c_str());
+    // Taken over either way: the n-way sync would lay the files out differently.
+    if (_fatalError)
+        return true;
+
+    std::string folderId = ensureFolderPath(remoteName);
+    if (folderId.empty())
+    {
+        if (!_fatalError && !ui.cancelRequested())
+            summary.problems.push_back(label + ": " + remoteName + " (folder not found or created)");
+        return true;
+    }
+
+    // One listing of the folder: a file of the same name is updated, one
+    // with the same checksum left alone.  Before, every run created another
+    // copy of every file beside the last (#60 N9).
+    _listStopped = false;
+    std::vector<DriveFileInfo> listed = _listFolderContents(folderId);
+    if (_listStopped || _fatalError)
+    {
+        if (!_fatalError && !ui.cancelRequested())
+            summary.problems.push_back(label + ": " + remoteName + " (not listed)");
+        return true;
+    }
+    std::map<std::string, DriveFileInfo> byName;
+    for (auto &f : listed)
+        if (!f.isFolder && !byName.count(f.name))
+            byName[f.name] = f;
+
+    for (auto &path : files)
+    {
+        // Asked of the UI rather than read from the buttons here: the sync
+        // runs on a worker thread, and only the UI thread may scan input.
+        if (ui.cancelRequested())
+            return true;
+
+        std::string localPath = localBase + path;
+        std::string fileName = _driveFileName(path);
+        auto found = byName.find(fileName);
+        if (found != byName.end() && !found->second.md5.empty() &&
+            found->second.md5 == computeMd5Hex(localPath))
+        {
+            summary.checkedPaths.insert(localPath);
+            continue;
+        }
+
+        std::string md5;
+        std::string id = syncUpload(folderId, "/" + fileName, localPath,
+                                    found != byName.end() ? found->second.id : std::string(), md5);
+        if (id.empty())
+        {
+            if (!ui.cancelRequested())
+                summary.failures.push_back({localPath, "upload", label});
+            if (_fatalError)
+                return true;
+            continue;
+        }
+        summary.uploaded++;
+        summary.changes.push_back({localPath, "uploaded", label});
+    }
     return true;
 }
