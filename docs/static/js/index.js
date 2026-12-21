@@ -523,11 +523,23 @@ $(function () {
     // providers' Cross-Origin-Opener-Policy popup.closed cannot tell.  When
     // this page has the focus back and the login is still pending a few
     // seconds later, say so; a late answer is still taken.
+    // A new attempt replaces the earlier ones for the same remote: their
+    // windows' answers are not taken, and their watchers go quiet.
+    function forgetEarlierLogins(uid) {
+        Object.keys(pendingLogins).forEach(function (s) {
+            if (pendingLogins[s].uid === uid) delete pendingLogins[s];
+        });
+    }
+
     function watchLogin(provider, state) {
         let onFocus = function () {
             setTimeout(function () {
-                if (!Object.prototype.hasOwnProperty.call(pendingLogins, state)) return;
-                if (draft && pendingLogins[state].uid === draft.uid)
+                if (!Object.prototype.hasOwnProperty.call(pendingLogins, state)) {
+                    window.removeEventListener('focus', onFocus); // answered or replaced
+                    return;
+                }
+                // A later attempt for this remote may have logged in since.
+                if (draft && pendingLogins[state].uid === draft.uid && !draft.auth)
                     showLogin(provider, 'fail', 'No answer from the login window. If you closed it, '
                         + 'press the button again.');
             }, 3000);
@@ -715,6 +727,7 @@ $(function () {
 
         let state = generateCodeVerifier();
         let codeVerifier = generateCodeVerifier();
+        forgetEarlierLogins(draft.uid);
         pendingLogins[state] = { provider: 'dropbox', uid: draft.uid, verifier: codeVerifier, clientId: clientId };
         // A second Dropbox remote is normally a second account; without this
         // Dropbox logs straight in to the one the browser is signed in to.
@@ -830,6 +843,7 @@ $(function () {
         }
         let state = generateCodeVerifier();
         let codeVerifier = generateCodeVerifier();
+        forgetEarlierLogins(draft.uid);
         pendingLogins[state] = {
             provider: 'googledrive', uid: draft.uid, verifier: codeVerifier,
             clientId: clientId, clientSecret: clientSecret, shared: !expert
@@ -1447,15 +1461,19 @@ $(function () {
         return bad;
     }
 
+    // What the file will say: a single remote's exclusions count too, since
+    // they are written as Only= (#62 S21).
     function syncsFolder(remote, name) {
-        return config.remotes.length < 2 || IniFile.syncsFolder(remote, name);
+        return IniFile.syncsFolder(remote, name);
     }
 
     function renderRouting() {
         let names = currentFolderNames();
         // A single remote has nothing to route, unless an imported file
         // limited it with Only= (#62 S21): then its ticks are shown to change.
-        let limited = config.remotes.some(function (r) { return Object.keys(r.excluded || {}).length > 0; });
+        let limited = config.remotes.some(function (r) {
+            return names.some(function (n) { return !IniFile.syncsFolder(r, n); });
+        });
         $('#routing-section').toggle(config.remotes.length > 1 || limited);
         // Drive and Dropbox prove a copy is the same with a content hash.
         $('#conflicts-section').toggle(config.remotes.some(function (r) {
@@ -1788,6 +1806,7 @@ $(function () {
             if (checked.problem) error = true;
             else $this.val(checked.path);
             let $name = $('#' + $this.attr('id') + '-n');
+            $name.val($name.val().trim()); // as the path: spaces around are dropped
             let nameProblem = IniFile.folderNameProblem($name.val());
             setFieldError($name, nameProblem);
             if (nameProblem) error = true;

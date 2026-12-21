@@ -577,7 +577,8 @@
     }
 
     // A folder name as a key the 3DS reads back the same: null when fine.
-    // The name is also the remote folder; '/' nests it.
+    // The name is also the remote folder; '/' nests it.  A comma or space is
+    // fine here; routingProblem() refuses one that an Only= list would split.
     function folderNameProblem(name) {
         name = String(name || '');
         if (name.trim() === '') return 'Name it: this is the folder on the remote';
@@ -586,7 +587,8 @@
         if (/[=:]/.test(name)) return 'Cannot contain = or : (3DSync.ini would cut the name there)';
         if (/^[\[;#]/.test(name)) return 'Cannot start with [ ; or #';
         if (/\s;/.test(name)) return 'A ";" after a space would cut the name short';
-        if (name.indexOf(',') >= 0) return 'Cannot contain a comma';
+        // The 3DS reads it as "/", which would get ".." past the check below.
+        if (name.indexOf('\\') >= 0) return 'Use / between folder names, not \\';
         if (/^\/|\/$|\/\//.test(name)) return 'A "/" only between folder names';
         if (name.split('/').some(function (part) { return part === '.' || part === '..'; }))
             return 'No "." or ".." as a folder name';

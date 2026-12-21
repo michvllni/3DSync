@@ -894,11 +894,22 @@ static void runSync(const INIReader &reader, const std::vector<bool> &selected, 
 
     // No Wi-Fi at all is one line, not three retries per remote with a
     // network error each (#62 S17).  A failed query proves nothing: go on.
+    // Right after boot, waking or the switch going on it reads 0 for a few
+    // seconds while the console connects: up to 5 s before calling it off.
     u32 wifi = 0;
-    Result wifiRes = ACU_GetWifiStatus(&wifi);
+    Result wifiRes = 0;
+    for (int tries = 0; tries < 10 && !ui.cancelRequested(); tries++)
+    {
+        wifiRes = ACU_GetWifiStatus(&wifi);
+        if (R_FAILED(wifiRes) || wifi != 0)
+            break;
+        if (tries == 0)
+            frontend::setActivity("", "Waiting for Wi-Fi\xE2\x80\xA6");
+        svcSleepThread(500000000LL);
+    }
     debugf("Wi-Fi: 0x%08lX, access point type %lu\n", (unsigned long)wifiRes,
            (unsigned long)wifi);
-    bool offline = R_SUCCEEDED(wifiRes) && wifi == 0;
+    bool offline = R_SUCCEEDED(wifiRes) && wifi == 0 && !ui.cancelRequested();
     if (offline)
     {
         printf(CONSOLE_RED "\nNo Wi-Fi connection." CONSOLE_RESET "\n");

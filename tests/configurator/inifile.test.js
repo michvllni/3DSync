@@ -60,10 +60,10 @@ test('a typed folder path is a folder, never the whole card (#62 S19)', () => {
 });
 
 test('folder names that 3DSync.ini could not read back are refused (#62 S20)', () => {
-    ['saves', 'GBA saves', 'roms/gba', 'a.b'].forEach(function (n) {
+    ['saves', 'GBA saves', 'roms/gba', 'a.b', 'a,b'].forEach(function (n) {
         assert.equal(IniFile.folderNameProblem(n), null, n);
     });
-    ['', ' a', 'a=b', 'a:b', '[a', ';a', '#a', 'a ;b', 'a,b', '/a', 'a/', 'a//b', '../a', 'a\nb'].forEach(function (n) {
+    ['', ' a', 'a=b', 'a:b', '[a', ';a', '#a', 'a ;b', '/a', 'a/', 'a//b', '../a', '..\\x', 'a\\b', 'a\nb'].forEach(function (n) {
         assert.ok(IniFile.folderNameProblem(n), JSON.stringify(n) + ' should be refused');
     });
     assert.equal(IniFile.duplicateFolderName([{ name: 'Saves' }, { name: 'roms' }, { name: 'saves' }]), 2);

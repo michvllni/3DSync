@@ -52,6 +52,7 @@ static volatile bool g_workerDone;
 static u64 g_runStarted;
 static bool g_unattended;       // setUnattended(): sleep refused, lid watched
 static bool g_keepAwake;        // frame(): sleep refused while a sync works
+static void setBacklights(bool on);
 static bool g_lidClosed;        // as last seen while unattended
 static bool g_ptmuOpen;         // ptm:u, open only while unattended
 
@@ -444,6 +445,14 @@ bool init()
 
 void exit()
 {
+    // Closed in the middle of a run: sleep and the screens as the system
+    // expects them back.
+    if (g_keepAwake)
+    {
+        setBacklights(true);
+        aptSetSleepAllowed(true);
+        g_keepAwake = false;
+    }
     if (g_ptmuOpen)
         ptmuExit();
     g_ptmuOpen = false;
@@ -762,6 +771,7 @@ void runWorker(void (*fn)(void *), void *arg)
     {
         printf(CONSOLE_RED "Cannot start the sync: not enough memory\n"
                "for its thread. Restart 3DSync." CONSOLE_RESET "\n");
+        setLastResult("could not start", false);
         LightLock_Lock(&g_stateLock);
         g_workerDone = true;
         LightLock_Unlock(&g_stateLock);
