@@ -51,6 +51,7 @@ static bool g_closing;          // the system asked the app to close
 static volatile bool g_workerDone;
 static u64 g_runStarted;
 static bool g_unattended;       // setUnattended(): sleep refused, lid watched
+static bool g_keepAwake;        // frame(): sleep refused while a sync works
 static bool g_lidClosed;        // as last seen while unattended
 static bool g_ptmuOpen;         // ptm:u, open only while unattended
 
@@ -203,7 +204,7 @@ static std::string signature(const BottomModel &m)
     char buf[256];
     snprintf(buf, sizeof(buf), "%d|%d|%d|%d|%d|%u|%u|%d|%d|%d|%d|%d|%u|%lx|%u|%u|%u|%d|%d|%d|%d|%d|%u",
              m.mode,
-             m.debugRun, m.starting, m.configLoaded, m.pathCount, m.elapsedSeconds, m.spinnerFrame,
+             m.debugRun, m.starting * 2 + m.startFailed, m.configLoaded, m.pathCount, m.elapsedSeconds, m.spinnerFrame,
              m.cancelling, m.unattended, m.reviewDownloads, m.reviewUploads, m.applyToAll,
              m.logKilobytes,
              (unsigned long)m.heldKeys, (unsigned)m.logFirst, (unsigned)m.logEnd,
@@ -291,9 +292,23 @@ static bool frame(u32 &pressed)
     }
     BottomModel m = g_shared;
     LightLock_Unlock(&g_stateLock);
+    // While a sync is working, closing the lid must not sleep the console:
+    // sleep drops Wi-Fi under the open connections (#62 S9).  The screens go
+    // dark instead.  At a question (conflict, review, save the log) and once
+    // the run is over, sleep is allowed again, and libctru puts a console
+    // whose lid is already shut to sleep right then: a run waiting for an
+    // answer never keeps a closed console awake.
+    bool keepAwake = m.unattended || m.mode == SCREEN_RUNNING;
+    if (keepAwake != g_keepAwake)
+    {
+        g_keepAwake = keepAwake;
+        if (!keepAwake)
+            watchLid(false); // screens lit again before a possible sleep
+        aptSetSleepAllowed(!keepAwake);
+    }
     // A few times a second is plenty for a lid, and it is a service call.
-    if (g_frame % 15 == 0 || !m.unattended)
-        watchLid(m.unattended);
+    if (g_frame % 15 == 0 || !keepAwake)
+        watchLid(keepAwake);
 
     // The buttons are rebuilt every frame; a touch that began on a button of
     // another screen must not land on whatever took its place.
@@ -481,6 +496,19 @@ bool showConfigIssues(const std::vector<std::string> &lines, int count)
     g_shared.mode = SCREEN_MENU;
     LightLock_Unlock(&g_stateLock);
     return go;
+}
+
+void showStartFailure()
+{
+    LightLock_Lock(&g_stateLock);
+    g_shared.mode = SCREEN_MENU;
+    g_shared.startFailed = true;
+    LightLock_Unlock(&g_stateLock);
+    // Before: the app exited at once, and the reason went with the screen.
+    u32 keys;
+    while (frame(keys))
+        if (keys & KEY_START)
+            break;
 }
 
 MenuChoice waitForMenu()
@@ -722,9 +750,21 @@ void runWorker(void (*fn)(void *), void *arg)
                                  prio < 0x3F ? prio + 1 : 0x3F, -2, false);
     if (worker == NULL)
     {
-        // Without a thread the sync still runs, it just cannot be watched.
-        debugf("threadCreate failed, running the sync on the UI thread\n");
-        workerEntry(&call);
+        // The old fallback ran the sync on this thread, and its first
+        // question waited for an answer only this thread could give: hung
+        // (#62 N8).  Once more on the system core (APT_SetAppCpuTimeLimit()
+        // gives the app 30% of it), then give up and say so.
+        debugf("threadCreate failed on the app core, trying the system core\n");
+        worker = threadCreate(workerEntry, &call, 256 * 1024,
+                              prio < 0x3F ? prio + 1 : 0x3F, 1, false);
+    }
+    if (worker == NULL)
+    {
+        printf(CONSOLE_RED "Cannot start the sync: not enough memory\n"
+               "for its thread. Restart 3DSync." CONSOLE_RESET "\n");
+        LightLock_Lock(&g_stateLock);
+        g_workerDone = true;
+        LightLock_Unlock(&g_stateLock);
     }
 
     u32 keys;
@@ -789,11 +829,11 @@ bool askStartTransfers(int downloads, int uploads)
     return ask(SCREEN_REVIEW) == 1;
 }
 
-// Only the UI thread touches the screens, so the lid is watched from frame();
-// this only flips the switches the worker owns.
+// Only the UI thread touches the screens and sleep, so the lid is watched
+// from frame(); this only flips the switches the worker owns.
 void setUnattended(bool on)
 {
-    aptSetSleepAllowed(!on);
+    // Sleep follows in frame(), which owns it.
     LightLock_Lock(&g_stateLock);
     g_unattended = on;
     g_shared.unattended = on;

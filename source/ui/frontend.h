@@ -58,6 +58,9 @@ enum MenuChoice
 // chooses paths, START exits.  Returns MENU_EXIT when the system asks the app
 // to close as well.
 MenuChoice waitForMenu();
+// A service failed in componentsInit(): the log says which, the card says
+// so, and this returns when the user presses START (or the app is closed).
+void showStartFailure();
 
 // The path picker, from the menu: one row per configured path (names as
 // INIReader keys them, locals the folders on the SD card), ticked where

@@ -36,10 +36,46 @@ test('a config is written in the order the 3DS expects', () => {
     assert.match(IniFile.toIni(config, true), /^Password=•+$/m);
 });
 
-test('a single remote gets no Only=, whatever it excludes', () => {
-    let config = { remotes: [remote('ftp', { entries: [['Host', 'h']], excluded: { saves: true } })],
-        folders: [{ name: 'saves', path: '/s', recursive: true, direction: 'both', filter: '' }], filter: '', extras: [] };
+test('a single remote keeps its Only= (#62 S21)', () => {
+    let folders = [{ name: 'saves', path: '/s', recursive: true, direction: 'both', filter: '' },
+        { name: 'roms', path: '/r', recursive: true, direction: 'both', filter: '' }];
+    let config = { remotes: [remote('ftp', { entries: [['Host', 'h']], excluded: { roms: true } })],
+        folders: folders, filter: '', extras: [] };
+    assert.match(IniFile.toIni(config, false), /^Only=saves$/m);
+    // Nothing excluded: no Only= at all.
+    config.remotes[0].excluded = {};
     assert.doesNotMatch(IniFile.toIni(config, false), /Only=/);
+    // And an imported one comes back out.
+    let back = IniFile.fromIni('[FTP]\nHost=h\nOnly=saves\n[Paths]\nsaves=/s\nroms=/r\n').config;
+    assert.match(IniFile.toIni(back, false), /^Only=saves$/m);
+});
+
+test('a typed folder path is a folder, never the whole card (#62 S19)', () => {
+    assert.deepEqual(IniFile.folderPathCheck('/roms/gba/saves.v2'), { path: '/roms/gba/saves.v2' });
+    assert.deepEqual(IniFile.folderPathCheck(' /3ds//Checkpoint/saves/ '), { path: '/3ds/Checkpoint/saves' });
+    assert.deepEqual(IniFile.folderPathCheck('sdmc:/3ds/x'), { path: '/3ds/x' });
+    ['', '/', '//', 'roms/gba', '/a/../b', '/a/./b', '/a ;b', '/a:b', '/a*b', '/a\nb'].forEach(function (p) {
+        assert.ok(IniFile.folderPathCheck(p).problem, JSON.stringify(p) + ' should be refused');
+    });
+});
+
+test('folder names that 3DSync.ini could not read back are refused (#62 S20)', () => {
+    ['saves', 'GBA saves', 'roms/gba', 'a.b'].forEach(function (n) {
+        assert.equal(IniFile.folderNameProblem(n), null, n);
+    });
+    ['', ' a', 'a=b', 'a:b', '[a', ';a', '#a', 'a ;b', 'a,b', '/a', 'a/', 'a//b', '../a', 'a\nb'].forEach(function (n) {
+        assert.ok(IniFile.folderNameProblem(n), JSON.stringify(n) + ' should be refused');
+    });
+    assert.equal(IniFile.duplicateFolderName([{ name: 'Saves' }, { name: 'roms' }, { name: 'saves' }]), 2);
+    assert.equal(IniFile.duplicateFolderName([{ name: 'a' }, { name: 'b' }]), -1);
+});
+
+test('comments are reported, continued values survive a round trip (#62 N14)', () => {
+    let read = IniFile.fromIni('; mine\n[SMB]\nServer=nas\nPassword=a\n  b\n[Paths]\ns=/s\n');
+    assert.ok(read.report.problems.some(function (p) { return /1 comment line is not kept/.test(p); }));
+    let again = IniFile.parseIni(IniFile.toIni(read.config, false));
+    let smb = again.sections.find(function (s) { return s.name === 'SMB'; });
+    assert.deepEqual(smb.pairs.find(function (p) { return p[0] === 'Password'; }), ['Password', 'a\nb']);
 });
 
 test('the file is read the way inih reads it', () => {

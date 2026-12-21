@@ -85,6 +85,7 @@ struct BottomModel
 
     // SCREEN_MENU
     bool starting; // before the configuration has been read: buttons inert
+    bool startFailed; // a service failed at startup: only Exit (#62 S18)
     bool configLoaded;
     std::string remotes; // "Dropbox, SMB"
     int pathCount;

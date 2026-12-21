@@ -519,6 +519,23 @@ $(function () {
     // Opened straight from the click, before anything is awaited: browsers
     // block a popup opened later.  Its address is set once the PKCE challenge
     // is ready.
+    // A login window closed without finishing sends nothing, and with the
+    // providers' Cross-Origin-Opener-Policy popup.closed cannot tell.  When
+    // this page has the focus back and the login is still pending a few
+    // seconds later, say so; a late answer is still taken.
+    function watchLogin(provider, state) {
+        let onFocus = function () {
+            setTimeout(function () {
+                if (!Object.prototype.hasOwnProperty.call(pendingLogins, state)) return;
+                if (draft && pendingLogins[state].uid === draft.uid)
+                    showLogin(provider, 'fail', 'No answer from the login window. If you closed it, '
+                        + 'press the button again.');
+            }, 3000);
+        };
+        window.addEventListener('focus', onFocus);
+        setTimeout(function () { window.removeEventListener('focus', onFocus); }, 15 * 60 * 1000);
+    }
+
     function openLoginPopup(provider) {
         let w = 520, h = 680;
         let popup = window.open('about:blank', '3dsync-login', 'popup,width=' + w + ',height=' + h
@@ -575,8 +592,12 @@ $(function () {
     }
 
     // Both providers send the login back to this very page.
+    // The address registered with Dropbox and Google, whichever spelling
+    // opened this page: /configurator without .html failed the login (#62 S22).
     function redirectUri() {
-        return window.location.origin + window.location.pathname;
+        let path = window.location.pathname.replace(/\/configurator\/?$/, '/configurator.html');
+        if (!/\.html$/.test(path)) path = path.replace(/\/?$/, '/configurator.html');
+        return window.location.origin + path;
     }
 
     async function exchangeGoogleCode(code, login) {
@@ -700,6 +721,7 @@ $(function () {
         let another = sameType().length > 0;
         let codeChallenge = await generateCodeChallenge(codeVerifier);
         showLogin('dropbox', 'busy', 'Log in in the window that opened…');
+        watchLogin('dropbox', state);
 
         // PKCE + token_access_type=offline yields a refresh token, so the 3DS
         // can sync without re-authenticating every four hours.
@@ -814,6 +836,7 @@ $(function () {
         };
         let codeChallenge = await generateCodeChallenge(codeVerifier);
         showLogin('googledrive', 'busy', 'Log in in the window that opened…');
+        watchLogin('googledrive', state);
 
         // select_account: a second Drive remote is normally a second account.
         popup.location.href = 'https://accounts.google.com/o/oauth2/v2/auth'
@@ -1430,7 +1453,10 @@ $(function () {
 
     function renderRouting() {
         let names = currentFolderNames();
-        $('#routing-section').toggle(config.remotes.length > 1);
+        // A single remote has nothing to route, unless an imported file
+        // limited it with Only= (#62 S21): then its ticks are shown to change.
+        let limited = config.remotes.some(function (r) { return Object.keys(r.excluded || {}).length > 0; });
+        $('#routing-section').toggle(config.remotes.length > 1 || limited);
         // Drive and Dropbox prove a copy is the same with a content hash.
         $('#conflicts-section').toggle(config.remotes.some(function (r) {
             return r.type === 'smb' || r.type === 'ftp' || r.type === 'webdav';
@@ -1675,7 +1701,7 @@ $(function () {
                 return '"' + name + '" is upload-only, and a Source remote is never written to. '
                     + 'Sync it both ways, or send it to another remote.';
         }
-        if (config.remotes.length < 2) return null;
+        // A single remote is checked too: an imported Only= is kept (#62 S21).
         for (let i = 0; i < folders.length; i++) {
             let name = folders[i].name;
             if (!config.remotes.some(function (r) { return syncsFolder(r, name); }))
@@ -1721,11 +1747,11 @@ $(function () {
     function addCustomPath(name, path, recursive, direction) {
         let id = 'path' + (++pathRowSeq);
         let $input = $('<div class="row">' +
-            '<div class="input-field col s3"><input id="' + id + '-n" class="white-text" type="text"><label for="' + id + '-n" class="white-text">Name</label><span class="helper-text" data-error="Invalid name"></span></div>' +
-            '<div class="input-field col s4"><input id="' + id + '" class="white-text path-custom" type="text"><label for="' + id + '" class="white-text">Path</label><span class="helper-text" data-error="Invalid path"></span></div>' +
-            '<div class="col s1 valign-wrapper" style="padding-top:1.4rem"><label class="white-text"><input type="checkbox" class="filled-in path-recursive" checked><span class="white-text" style="font-size:0.82em;white-space:nowrap">Subdirs</span></label></div>' +
-            '<div class="input-field col s2" style="padding-top:0.6rem"><select class="path-direction browser-default" style="color:#fff;background:transparent;border:1px solid rgba(255,255,255,0.5);padding:4px"><option value="both" selected>Both ways</option><option value="upload">Upload only</option></select></div>' +
-            '<div class="col s2"><a href="#" class="btn-floating waves-effect waves-light red remove-custom-path"><i class="material-icons">remove</i></a></div></div>');
+            '<div class="input-field col s12 m3"><input id="' + id + '-n" class="white-text" type="text"><label for="' + id + '-n" class="white-text">Name</label><span class="helper-text" data-error="Invalid name"></span></div>' +
+            '<div class="input-field col s12 m4"><input id="' + id + '" class="white-text path-custom" type="text"><label for="' + id + '" class="white-text">Path</label><span class="helper-text" data-error="Invalid path"></span></div>' +
+            '<div class="col s5 m1 valign-wrapper" style="padding-top:1.4rem"><label class="white-text"><input type="checkbox" class="filled-in path-recursive" checked><span class="white-text" style="font-size:0.82em;white-space:nowrap">Subdirs</span></label></div>' +
+            '<div class="input-field col s5 m2" style="padding-top:0.6rem"><select class="path-direction browser-default" style="color:#fff;background:transparent;border:1px solid rgba(255,255,255,0.5);padding:4px"><option value="both" selected>Both ways</option><option value="upload">Upload only</option></select></div>' +
+            '<div class="col s2 m2"><a href="#" class="btn-floating waves-effect waves-light red remove-custom-path"><i class="material-icons">remove</i></a></div></div>');
         $input.find('.remove-custom-path').on('click', function (e) {
             e.preventDefault();
             $(this).parent().parent().remove();
@@ -1744,74 +1770,42 @@ $(function () {
         renderRouting();
     });
 
-    const pathRegex = /^(\/?|)([\s\S]*?)((?:\.{1,2}|[^\/]+?|)(\.[^.\/]*|))(?:[\/]*)$/;
-
-    function pathParse(path) {
-        let parts = pathRegex.exec(path).slice(1);
-        if (!parts || parts.length !== 4) {
-            return false;
-        }
-        parts[1] = parts[1] || '';
-        parts[2] = parts[2] || '';
-        parts[3] = parts[3] || '';
-
-        return {
-            root: parts[0],
-            dir: parts[0] + parts[1].slice(0, -1),
-            base: parts[2],
-            ext: parts[3],
-            name: parts[2].slice(0, parts[2].length - parts[3].length)
-        };
-    }
-
-
     $('#folders-confirm').on('click', function (e) {
         e.preventDefault();
         let folders = [];
         let error = false;
         $('#paths-presets input:checked, #paths-custom input.path-custom').each(function () {
             let $this = $(this);
-            if ($this.hasClass('path-custom')) {
-                let path = $this.val();
-                let pathCheck = pathParse(path);
-                if (pathCheck === false) {
-                    error = true;
-                    $this.addClass('invalid');
-                } else {
-                    let pathSync = '';
-                    if (pathCheck['ext'] === '') {
-                        pathSync += pathCheck['dir'];
-                        if (pathCheck['dir'] !== '/') {
-                            pathSync += '/';
-                        }
-                        pathSync += pathCheck['base'];
-                    } else {
-                        if (pathCheck['dir'] === '') {
-                            error = true;
-                        }
-                        pathSync += pathCheck['dir'];
-                    }
-                    if (pathSync.startsWith('/') === false) pathSync = '/' + pathSync;
-                    if (error === false) {
-                        $this.removeClass('invalid');
-                        let $name = $('#' + $this.attr('id') + '-n');
-                        if ($name.val() === '') {
-                            error = true;
-                            $name.addClass('invalid');
-                        } else {
-                            $name.removeClass('invalid');
-                            let isRecursive = $this.closest('.row').find('.path-recursive').prop('checked');
-                            let direction = $this.closest('.row').find('.path-direction').val() || 'both';
-                            folders.push({ name: $name.val(), path: pathSync, recursive: isRecursive,
-                                direction: direction });
-                        }
-                    }
-                }
-            } else {
+            if (!$this.hasClass('path-custom')) {
                 folders.push({ name: $this.next().text(), path: $this.data('path'), recursive: true,
                     direction: 'both' });
+                return;
             }
+            // The typed path is the folder, a dot in its last name included
+            // (#62 S19); the whole card, relative paths and "..": refused.
+            let checked = IniFile.folderPathCheck($this.val());
+            setFieldError($this, checked.problem || null);
+            if (checked.problem) error = true;
+            else $this.val(checked.path);
+            let $name = $('#' + $this.attr('id') + '-n');
+            let nameProblem = IniFile.folderNameProblem($name.val());
+            setFieldError($name, nameProblem);
+            if (nameProblem) error = true;
+            if (checked.problem || nameProblem) return;
+            let $row = $this.closest('.row');
+            folders.push({ name: $name.val(), path: checked.path, recursive: $row.find('.path-recursive').prop('checked'),
+                direction: $row.find('.path-direction').val() || 'both', $name: $name });
         });
+        // Two folders of one name would be one key to the 3DS, which joins
+        // their paths with a line break (#62 S20).
+        let dup = IniFile.duplicateFolderName(folders);
+        if (dup >= 0) {
+            error = true;
+            if (folders[dup].$name) setFieldError(folders[dup].$name, 'Another folder has this name');
+            $('#paths-note').text('Two folders are named "' + folders[dup].name + '": every name must differ '
+                + '(capitals do not count).').addClass('warn');
+        }
+        folders.forEach(function (f) { delete f.$name; });
         // The 3DS splits the list on commas and spaces only, so "sav;bin"
         // would be read as one extension that never matches.
         let $filter = $('#file-filter');
@@ -1830,8 +1824,8 @@ $(function () {
         setFieldError($compareUpTo, compareProblem);
         if (compareProblem) error = true;
         // The 3DS leaves the later of two overlapping folders out of every sync.
-        let overlap = IniFile.folderOverlap(folders);
-        $('#paths-note').text(overlap ? overlap.later.name + ' (' + overlap.later.path + ') and ' +
+        let overlap = dup >= 0 ? null : IniFile.folderOverlap(folders);
+        if (dup < 0) $('#paths-note').text(overlap ? overlap.later.name + ' (' + overlap.later.path + ') and ' +
             overlap.earlier.name + ' (' + overlap.earlier.path + ') would sync the same files: a folder ' +
             'inside a folder synced with its subfolders is synced already.' : '').toggleClass('warn', !!overlap);
         if (overlap) error = true;
