@@ -58,7 +58,9 @@ FILE *openTempFor(const std::string &localPath, std::string &tmpPathOut)
         if (remove(bakPath.c_str()) != 0)
             debugErrno("removing the stale backup", bakPath);
     }
-    FILE *fp = fopen(tmpPathOut.c_str(), "wb");
+    // Readable too: an error body a server sent instead of the file lands
+    // here, and Curl::downloadedBody() reads it back (a Drive 403's reason).
+    FILE *fp = fopen(tmpPathOut.c_str(), "w+b");
     if (!fp)
         printf("Cannot create temp file %s: %s\n", tmpPathOut.c_str(), strerror(errno));
     return fp;

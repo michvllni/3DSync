@@ -343,7 +343,8 @@ static void transferPlanned(std::list<PlannedEntry> &planned, std::vector<Active
         {
             // Drive's own upload decides per file as it goes: a file whose
             // checksum matches the one on Drive is left alone.
-            printf("  every changed file, uploaded\n    to %s\n", legacy.second.c_str());
+            printf("  up to %d file(s), uploaded\n    to %s if changed\n",
+                   (int)pe.entry->localFiles.size(), legacy.second.c_str());
             uploads += (int)pe.entry->localFiles.size();
         }
     }

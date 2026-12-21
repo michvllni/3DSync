@@ -145,7 +145,8 @@ public:
     // CURLAUTH_* methods the server offered in a 401 during the last
     // perform(), 0 if it never asked.
     long getAuthOffered() const;
-    // Case-insensitive search in the last response's headers (e.g. "Date").
+    // Case-insensitive, of the final response only (not a redirect hop's),
+    // matched as a whole header name at the start of a line (e.g. "Date").
     std::string getResponseHeader(const std::string &name) const;
 
 private:
@@ -153,7 +154,7 @@ private:
     std::string _postData;
     std::string _userPassword;
     std::string _responseData;
-    std::string _bearer; // CURLOPT_XOAUTH2_BEARER keeps only the pointer
+    std::string _bearer; // the token setBearerToken() was given
     bool _responseTooLarge = false;
     std::string _rawHeaders;
     // Kept so a failure can say which request failed: libcurl will not hand

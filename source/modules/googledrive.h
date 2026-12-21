@@ -111,6 +111,10 @@ private:
     // Token refreshes only: a 401 in the middle of a request refreshes here
     // and retries that request, whose URL, body and file _curl still holds.
     Curl        _tokenCurl;
+    // osGetTime() of the last successful refresh, 0 for none: a token not a
+    // minute old that is refused is not one that ran out, and refreshing it
+    // again for every request would only hammer the token endpoint.
+    unsigned long long _lastRefreshMs = 0;
     std::map<std::string, std::string> _folderCache;
     std::map<std::string, std::string> _pathFolders;
 

@@ -9,6 +9,7 @@
 #include "remoteparse.h"
 #include "../sync/syncengine.h"
 #include <3ds.h>
+#include <set>
 #include <errno.h>
 #include <stdio.h>
 #include <time.h>
@@ -173,6 +174,7 @@ bool GoogleDrive::_refreshAccessToken()
 
     _token = accessToken;
     _curl.setBearerToken(_token);
+    _lastRefreshMs = osGetTime();
     printf("Google Drive access token refreshed successfully\n");
     return true;
 }
@@ -320,7 +322,8 @@ int GoogleDrive::_performOn(Curl &c, int flags)
             body = c.downloadedBody(16 * 1024);
         std::string reason = driveErrorReason(body);
         std::string errMsg = jsonString(body, "message");
-        bool canRefresh = (flags & DRIVE_REQ_AUTH) && !refreshed && !_refreshToken.empty();
+        bool canRefresh = (flags & DRIVE_REQ_AUTH) && !refreshed && !_refreshToken.empty() &&
+                          (_lastRefreshMs == 0 || osGetTime() - _lastRefreshMs > 60000);
         DriveErrorAction action = driveErrorAction(status, reason, attempt < 2 && !once, canRefresh);
 
         // An access token that ran out an hour into the run is not an error.
@@ -350,7 +353,9 @@ int GoogleDrive::_performOn(Curl &c, int flags)
             refreshed = true;
             if (!_refreshAccessToken())
             {
-                printf(CONSOLE_RED "  FATAL: the Drive login could not be renewed." CONSOLE_RESET "\n");
+                // A refused refresh has said so itself.
+                if (!_fatalError)
+                    printf(CONSOLE_RED "  FATAL: the Drive login could not be renewed." CONSOLE_RESET "\n");
                 _fatalError = true;
                 return -401;
             }
@@ -364,7 +369,22 @@ int GoogleDrive::_performOn(Curl &c, int flags)
             return -401;
         case DRIVE_FATAL_ACCESS:
             printf(CONSOLE_RED "  FATAL: Access denied (HTTP 403)." CONSOLE_RESET "\n");
-            if (reason == "accessNotConfigured")
+            if (reason == "storageQuotaExceeded")
+            {
+                printf("  Google Drive is full. Free some\n");
+                printf("  space, then sync again.\n");
+            }
+            else if (reason == "dailyLimitExceeded" || reason == "quotaExceeded")
+            {
+                printf("  The Drive API's daily limit is used\n");
+                printf("  up; sync again tomorrow.\n");
+            }
+            else if (reason == "domainPolicy")
+            {
+                printf("  Your organisation does not allow\n");
+                printf("  this app to use its Google Drive.\n");
+            }
+            else if (reason == "accessNotConfigured")
             {
                 printf("  The Drive API is not enabled in your\n");
                 printf("  Google Cloud project.\n");
@@ -451,7 +471,7 @@ std::vector<DriveFileInfo> GoogleDrive::_listFolderContents(const std::string &f
         std::string query = "'" + folderId + "' in parents and trashed=false";
         std::string url = "https://www.googleapis.com/drive/v3/files"
                           "?fields=nextPageToken,files(id,name,md5Checksum,size,modifiedTime,mimeType)"
-                          "&pageSize=1000"
+                          "&pageSize=1000&orderBy=createdTime"
                           "&q=" +
                           _urlEncode(query);
         if (!pageToken.empty())
@@ -746,7 +766,12 @@ int GoogleDrive::_resumableUpload(const std::string &existingId, const std::stri
         if (res != 0)
             return res; // a 404 for a file gone since: the caller creates it
         std::string sessionUrl = _curl.getResponseHeader("Location");
-        if (sessionUrl.compare(0, 8, "https://") != 0)
+        // The save goes wherever this points, without the token but whole:
+        // only ever to Drive's own upload endpoint.
+        static const char DRIVE_UPLOAD_PREFIX[] = "https://www.googleapis.com/upload/drive/v3/files";
+        if (sessionUrl.compare(0, sizeof(DRIVE_UPLOAD_PREFIX) - 1, DRIVE_UPLOAD_PREFIX) != 0 ||
+            (sessionUrl.size() > sizeof(DRIVE_UPLOAD_PREFIX) - 1 &&
+             strchr("/?", sessionUrl[sizeof(DRIVE_UPLOAD_PREFIX) - 1]) == NULL))
         {
             printf("Drive: no upload session in the answer\n");
             debugf("  Location: \"%s\"\n", sessionUrl.c_str());
@@ -786,20 +811,35 @@ int GoogleDrive::_resumableUpload(const std::string &existingId, const std::stri
         if (Curl::wasCancelled(res) || _fatalError)
             return res;
         // Broken off, or the server failed: did the bytes arrive anyway?
+        // Only a 308 says they did not; a new session after anything else
+        // could make the file twice, so then this upload fails instead, and
+        // the next run's listing shows whether it got there.
         if (status == 0 || status >= 500 || status == 429)
         {
-            svcSleepThread(2000000000LL);
-            if (_querySession(sessionUrl, size, response) == 0)
+            int q = -1;
+            for (int ask = 0; ask < 3; ask++)
             {
-                debugf("upload session complete after all\n");
-                return 0;
+                svcSleepThread(2000000000LL << ask); // 2, 4, 8 s
+                q = _querySession(sessionUrl, size, response);
+                if (q == 0)
+                {
+                    debugf("upload session complete after all\n");
+                    return 0;
+                }
+                if (q == 308 || _fatalError || transferCancelled())
+                    break;
             }
-            if (_fatalError || transferCancelled())
+            if (q != 308)
+            {
+                debugf("upload session state unknown (%d); not starting another\n", q);
                 return -1;
+            }
             debugf("upload session incomplete after %d (HTTP %ld); a new one\n", res, status);
             continue;
         }
-        return res; // a 4xx about this file
+        // A 404 here is the session, not the file: "gone" to the caller would
+        // create a second copy beside the file being updated.
+        return status == 404 ? -1 : res;
     }
     debugf("giving up on %s after 3 upload sessions\n", printableName(fileName).c_str());
     return -1;
@@ -812,6 +852,7 @@ int GoogleDrive::_querySession(const std::string &sessionUrl, long long size,
     // complete, 308 with the range received so far when it is not.
     std::string range = "Content-Range: bytes */" + std::to_string(size);
     struct curl_slist *headers = curl_slist_append(NULL, range.c_str());
+    headers = curl_slist_append(headers, "Content-Type:"); // not a form
     _curl.setBearerToken(""); // as for the upload itself
     _curl.setURL(sessionUrl);
     _curl.setHeaders(headers);
@@ -1004,7 +1045,7 @@ bool GoogleDrive::legacyUpload(const std::string &localBase,
     if (folderId.empty())
     {
         if (!_fatalError && !ui.cancelRequested())
-            summary.problems.push_back(label + ": " + remoteName + " (folder not found or created)");
+            summary.problems.push_back(label + ":" + remoteName + " (folder not found or created)");
         return true;
     }
 
@@ -1016,13 +1057,23 @@ bool GoogleDrive::legacyUpload(const std::string &localBase,
     if (_listStopped || _fatalError)
     {
         if (!_fatalError && !ui.cancelRequested())
-            summary.problems.push_back(label + ": " + remoteName + " (not listed)");
+            summary.problems.push_back(label + ":" + remoteName + " (not listed)");
         return true;
     }
+    // Oldest first (orderBy=createdTime): of the copies earlier versions
+    // left, the original is the one updated.  Any copy already holding the
+    // file's checksum makes it unchanged.
     std::map<std::string, DriveFileInfo> byName;
+    std::map<std::string, std::set<std::string>> md5sByName;
     for (auto &f : listed)
-        if (!f.isFolder && !byName.count(f.name))
+    {
+        if (f.isFolder)
+            continue;
+        if (!byName.count(f.name))
             byName[f.name] = f;
+        if (!f.md5.empty())
+            md5sByName[f.name].insert(f.md5);
+    }
 
     for (auto &path : files)
     {
@@ -1034,8 +1085,8 @@ bool GoogleDrive::legacyUpload(const std::string &localBase,
         std::string localPath = localBase + path;
         std::string fileName = _driveFileName(path);
         auto found = byName.find(fileName);
-        if (found != byName.end() && !found->second.md5.empty() &&
-            found->second.md5 == computeMd5Hex(localPath))
+        if (found != byName.end() && md5sByName.count(fileName) &&
+            md5sByName[fileName].count(computeMd5Hex(localPath)))
         {
             summary.checkedPaths.insert(localPath);
             continue;

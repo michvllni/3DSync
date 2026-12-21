@@ -190,3 +190,9 @@ TEST(debug, hides_a_drive_upload_session)
                  "> PUT /upload/drive/v3/files?uploadType=resumable&fields=id"
                  "&upload_id=<redacted>&session_crd=<redacted> HTTP/1.1");
 }
+
+TEST(debug, hides_the_upload_id_header)
+{
+    CHECK_STR_EQ(debugRedact("< X-GUploader-UploadID: AEM5jn-x_y\r\n"),
+                 "< X-GUploader-UploadID: <redacted>\r\n");
+}
