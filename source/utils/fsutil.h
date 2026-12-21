@@ -11,7 +11,8 @@ void mkdirs(const std::string &path);
 // Create the parent directories of a file path.
 void mkparents(const std::string &filePath);
 
-// Open "<localPath>.3dstmp" for writing, creating parent directories.
+// Open "<localPath>.3dstmp" for writing and reading back, creating parent
+// directories.
 // Returns NULL on failure; tmpPathOut receives the temp path.
 FILE *openTempFor(const std::string &localPath, std::string &tmpPathOut);
 

@@ -5,7 +5,8 @@
 #include <string>
 #include <vector>
 
-class SyncUi; // sync/syncengine.h, which includes this header
+class SyncUi;       // sync/syncengine.h, which includes this header
+struct SyncSummary; // the same
 class ExtensionFilter; // sync/extfilter.h
 
 // One remote file, as reported by SyncProvider::list().
@@ -131,15 +132,20 @@ public:
     // default — makes the engine mirror the folder with performSync() instead,
     // which is manifest-aware and skips unchanged files.  Only Google Drive
     // overrides this, to keep the flat remote naming its users already have.
-    // Cancellation is polled through ui between files, like performSync().
+    // Cancellation is polled through ui between files, like performSync();
+    // uploads, unchanged files and failures go into summary under label (the
+    // remote's name), as the engine's own do.
     virtual bool legacyUpload(const std::string &localBase,
                               const std::string &remoteName,
-                              const std::vector<std::string> &files, SyncUi &ui)
+                              const std::vector<std::string> &files, SyncUi &ui,
+                              SyncSummary &summary, const std::string &label)
     {
         (void)localBase;
         (void)remoteName;
         (void)files;
         (void)ui;
+        (void)summary;
+        (void)label;
         return false;
     }
 

@@ -142,3 +142,37 @@ TEST(json, unescape_reads_unicode_escapes)
     // A malformed escape is passed through rather than swallowing the text.
     CHECK_STR_EQ(jsonUnescape("\\uZZZZ"), "uZZZZ");
 }
+
+TEST(json, a_value_spelled_like_the_key_is_not_the_key)
+{
+    // #60 N10: a file named "cursor" stopped the lookup at its name.
+    const char *body = "{\"entries\":[{\"name\":\"cursor\",\"rev\":\"a1\"}],"
+                       "\"cursor\":\"AAE\",\"has_more\":true}";
+    CHECK_STR_EQ(jsonString(body, "cursor"), "AAE");
+    CHECK(jsonTrue(body, "has_more"));
+}
+
+TEST(json, an_escaped_key_inside_a_value_is_not_a_member)
+{
+    const char *body = "{\"name\":\"x\\\"rev\\\":\\\"evil\",\"rev\":\"good\"}";
+    CHECK_STR_EQ(jsonString(body, "rev"), "good");
+    CHECK_STR_EQ(jsonString(body, "name"), "x\"rev\":\"evil");
+}
+
+TEST(json, split_finds_the_array_member_not_a_value_named_like_it)
+{
+    const char *body = "{\"kind\":\"files\",\"files\":[{\"id\":\"1\"},{\"id\":\"2\"}]}";
+    std::vector<std::string> out;
+    jsonSplitArray(body, "files", out);
+    CHECK_EQ(out.size(), (size_t)2);
+    // A member that is not an array splits into nothing.
+    std::vector<std::string> none;
+    jsonSplitArray("{\"files\":\"[{}]\"}", "files", none);
+    CHECK(none.empty());
+}
+
+TEST(json, an_unterminated_string_finds_nothing)
+{
+    CHECK_STR_EQ(jsonString("{\"a\":\"b", "c"), "");
+    CHECK_STR_EQ(jsonString("{\"a\\", "a"), "");
+}

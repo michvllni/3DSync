@@ -23,6 +23,10 @@ struct DriveFileInfo
     DriveFileInfo() : size(-1), isFolder(false) {}
 };
 
+// An update up to this size is sent as one multipart PATCH, built in memory;
+// anything larger, and every new file, is streamed through a resumable session.
+const long long DRIVE_MULTIPART_MAX = 1024 * 1024;
+
 class GoogleDrive : public SyncProvider
 {
 public:
@@ -54,7 +58,8 @@ public:
     std::string serverTime() const override { return _lastServerTime; }
     bool hasLegacyUpload(const std::string &remoteName) const override;
     bool legacyUpload(const std::string &localBase, const std::string &remoteName,
-                      const std::vector<std::string> &files, SyncUi &ui) override;
+                      const std::vector<std::string> &files, SyncUi &ui,
+                      SyncSummary &summary, const std::string &label) override;
 
     // Ensures the access token is valid; call once before any sync operations.
     bool ensureToken();
@@ -64,11 +69,6 @@ public:
     // as it is, with no lookup by name above it, and legacyUpload() leaves
     // such an entry to the n-way sync, which uploads into it.
     void setPathFolders(const std::map<std::string, std::string> &folders) { _pathFolders = folders; }
-
-    // Legacy flat-name upload (unchanged behaviour).  ui is asked between
-    // files whether the user has cancelled.
-    bool upload(std::map<std::pair<std::string, std::string>, std::vector<std::string>> paths,
-                SyncUi &ui);
 
     // Resolve (and create if missing) a '/'-separated folder path under _folderId.
     // Returns the Drive folder ID of the deepest component, or "" on failure.
@@ -81,7 +81,10 @@ public:
     // Upload a local file to a Drive folder (creates or overwrites).
     // relPath is the path relative to the sync root (e.g. "/saves/Game/001.sav").
     // rootFolderId is the ID of the sync-root Drive folder.
-    // existingId: if non-empty, PATCH the existing Drive file instead of creating.
+    // existingId: if non-empty, update that Drive file instead of creating;
+    // one that is gone (404) is created again.  A new file, or one over
+    // DRIVE_MULTIPART_MAX, goes through a resumable session streamed from the
+    // card, so a create whose answer was lost is never sent twice.
     // Returns the Drive file ID and fills outMd5 with the md5Checksum from Drive.
     std::string syncUpload(const std::string &rootFolderId,
                            const std::string &relPath,
@@ -105,6 +108,13 @@ private:
     std::string _lastServerTime;
     int         _uploadCount;
     Curl        _curl;
+    // Token refreshes only: a 401 in the middle of a request refreshes here
+    // and retries that request, whose URL, body and file _curl still holds.
+    Curl        _tokenCurl;
+    // osGetTime() of the last successful refresh, 0 for none: a token not a
+    // minute old that is refused is not one that ran out, and refreshing it
+    // again for every request would only hammer the token endpoint.
+    unsigned long long _lastRefreshMs = 0;
     std::map<std::string, std::string> _folderCache;
     std::map<std::string, std::string> _pathFolders;
 
@@ -124,14 +134,31 @@ private:
     void        _listFolderRecursiveImpl(const std::string &folderId,
                                          const std::string &prefix,
                                          std::map<std::string, DriveFileInfo> &result);
-    // perform() with automatic 429 retry (up to 3 attempts, 10 s wait each).
-    int         _performWithRetry();
+    // perform() on handle c, with up to 3 attempts: waits out 429, rate-limit
+    // 403s and 5xx, refreshes the token once on a 401 (DRIVE_REQ_AUTH), and
+    // classifies the rest through driveErrorAction().  DRIVE_REQ_ONCE sends
+    // a body streamed from a file: one attempt, the caller decides what next.
+    // 0 on success, an HTTP status or curl code for this request alone, or
+    // negative after a fatal error.
+    enum { DRIVE_REQ_AUTH = 1, DRIVE_REQ_ONCE = 2 };
+    int         _performOn(Curl &c, int flags);
+    int         _performWithRetry() { return _performOn(_curl, DRIVE_REQ_AUTH); }
+    // The bytes of a new file, or of a large update, through a resumable
+    // session; response gets the final answer (id, md5Checksum).
+    int         _resumableUpload(const std::string &existingId, const std::string &fileName,
+                                 const std::string &parentId, const std::string &localPath,
+                                 long long size, std::string &response);
+    // Whether a session whose last PUT broke off has all the bytes after all;
+    // 0 with response set when it has.
+    int         _querySession(const std::string &sessionUrl, long long size,
+                              std::string &response);
+    // A small update in one multipart PATCH, which is safe to send again.
+    int         _multipartUpdate(const std::string &existingId, const std::string &fileName,
+                                 const std::string &localPath, std::string &response);
     // After a request gave up on a network error: see ConnectionFailures.
     void         _countConnectionFailure(int curlRes);
 
-    std::string _extractJsonString(const std::string &json, const std::string &key);
     std::string _urlEncode(const std::string &value);
-    std::string _jsonEscape(std::string value);
     std::string _driveFileName(std::string path);
     std::string _readFile(FILE *file);
 };

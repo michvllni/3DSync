@@ -908,3 +908,52 @@ TEST(tokenfailure, a_transfer_error_after_a_status_is_classified_by_the_status)
     CHECK_EQ(classifyTokenFailure(200, false, true), TOKEN_OTHER);
     CHECK_EQ(classifyTokenFailure(503, false, true), TOKEN_SERVER);
 }
+
+// ---------------------------------------------------------------------------
+// Google Drive (#60)
+
+TEST(drive, waits_out_rate_limits_and_busy_servers)
+{
+    CHECK_EQ(driveErrorAction(429, "", true, true), DRIVE_RETRY_RATE);
+    CHECK_EQ(driveErrorAction(403, "userRateLimitExceeded", true, true), DRIVE_RETRY_RATE);
+    CHECK_EQ(driveErrorAction(503, "", true, true), DRIVE_RETRY_SERVER);
+    CHECK_EQ(driveErrorAction(500, "backendError", true, true), DRIVE_RETRY_SERVER);
+    // Out of attempts: this request fails, the run goes on.
+    CHECK_EQ(driveErrorAction(503, "", false, true), DRIVE_THIS_FILE);
+    CHECK_EQ(driveErrorAction(429, "", false, true), DRIVE_THIS_FILE);
+}
+
+TEST(drive, a_401_refreshes_once_then_is_fatal)
+{
+    CHECK_EQ(driveErrorAction(401, "authError", true, true), DRIVE_REFRESH);
+    CHECK_EQ(driveErrorAction(401, "authError", true, false), DRIVE_FATAL_AUTH);
+}
+
+TEST(drive, a_403_about_one_file_is_that_files_alone)
+{
+    CHECK_EQ(driveErrorAction(403, "fileNotDownloadable", true, true), DRIVE_THIS_FILE);
+    CHECK_EQ(driveErrorAction(403, "cannotDownloadAbusiveFile", true, true), DRIVE_THIS_FILE);
+    CHECK_EQ(driveErrorAction(403, "appNotAuthorizedToFile", true, true), DRIVE_THIS_FILE);
+    CHECK_EQ(driveErrorAction(403, "accessNotConfigured", true, true), DRIVE_FATAL_ACCESS);
+    CHECK_EQ(driveErrorAction(403, "", true, true), DRIVE_FATAL_ACCESS);
+    CHECK_EQ(driveErrorAction(404, "notFound", true, true), DRIVE_THIS_FILE);
+}
+
+TEST(drive, google_native_items_have_no_bytes)
+{
+    CHECK(driveIsGoogleNative("application/vnd.google-apps.document"));
+    CHECK(driveIsGoogleNative("application/vnd.google-apps.shortcut"));
+    CHECK(!driveIsGoogleNative("application/vnd.google-apps.folder"));
+    CHECK(!driveIsGoogleNative("application/octet-stream"));
+    CHECK(!driveIsGoogleNative(""));
+}
+
+TEST(drive, reads_the_reason_of_an_error_body)
+{
+    const char *body =
+        "{\"error\":{\"code\":403,\"message\":\"Only files with binary content can be downloaded.\","
+        "\"errors\":[{\"domain\":\"global\",\"reason\":\"fileNotDownloadable\",\"message\":\"x\"}]}}";
+    CHECK_STR_EQ(driveErrorReason(body), "fileNotDownloadable");
+    CHECK_STR_EQ(driveErrorReason("{}"), "");
+    CHECK_STR_EQ(driveErrorReason(""), "");
+}

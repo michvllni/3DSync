@@ -81,6 +81,10 @@ public:
     // answers the challenge; a single method is sent with the first request.
     void setUserPassword(const std::string &user, const std::string &password,
                          long methods = CURLAUTH_ANY);
+    // OAuth bearer token, sent with every request until changed ("" stops
+    // it).  libcurl drops it on a redirect to another host, which a header
+    // set by hand would not have had done for it everywhere.
+    void setBearerToken(const std::string &token);
     // Override the HTTP method (PROPFIND, MKCOL, DELETE, …).
     void setCustomRequest(const char *method);
     // Request headers only, no body (HTTP HEAD, or FTP MDTM/SIZE).
@@ -122,6 +126,10 @@ public:
     // this before every request, so a retry never appends a fresh response to
     // a partial or error body.
     void rewindDownloadFile();
+    // What the last response wrote to the download file, at most max bytes:
+    // an error body (a Drive 403's reason) went there instead of into
+    // getResponse().
+    std::string downloadedBody(size_t max) const;
     // Bytes of the last response written to the download file, which
     // finishDownload() checks against what reached the card.
     long long downloadedBytes() const { return _downloaded; }
@@ -137,7 +145,8 @@ public:
     // CURLAUTH_* methods the server offered in a 401 during the last
     // perform(), 0 if it never asked.
     long getAuthOffered() const;
-    // Case-insensitive search in the last response's headers (e.g. "Date").
+    // Case-insensitive, of the final response only (not a redirect hop's),
+    // matched as a whole header name at the start of a line (e.g. "Date").
     std::string getResponseHeader(const std::string &name) const;
 
 private:
@@ -145,6 +154,7 @@ private:
     std::string _postData;
     std::string _userPassword;
     std::string _responseData;
+    std::string _bearer; // the token setBearerToken() was given
     bool _responseTooLarge = false;
     std::string _rawHeaders;
     // Kept so a failure can say which request failed: libcurl will not hand

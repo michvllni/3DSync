@@ -47,6 +47,24 @@ std::vector<std::string> sorted(std::vector<std::string> v)
 
 } // namespace
 
+TEST(fsutil, a_temp_file_can_be_read_back)
+{
+    // Curl::downloadedBody() reads a download's error body from it (#60 S7):
+    // opened write-only, every Drive download 403 lost its reason.
+    TempDir dir;
+    std::string tmpPath;
+    FILE *fp = tempWith(dir, "/r.sav", "{\"reason\":\"x\"}", tmpPath);
+    CHECK(fp != NULL);
+    fflush(fp);
+    CHECK_EQ(fseek(fp, 0, SEEK_SET), 0);
+    char buf[32] = {0};
+    CHECK_EQ(fread(buf, 1, sizeof(buf) - 1, fp), (size_t)14);
+    CHECK_STR_EQ(std::string(buf), "{\"reason\":\"x\"}");
+    CHECK(ferror(fp) == 0);
+    fclose(fp);
+    remove(tmpPath.c_str());
+}
+
 TEST(fsutil, a_complete_download_replaces_the_file)
 {
     TempDir dir;

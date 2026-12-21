@@ -2,6 +2,7 @@
 #include "pathutil.h"
 #include "urlutil.h"
 
+#include <algorithm>
 #include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -302,32 +303,8 @@ bool Curl::redirectRefused(int curlCode, std::string &to) const
     long status = getStatusCode();
     if (status < 300 || status >= 400)
         return false;
-    // _rawHeaders holds every hop's headers: the refused target is the
-    // Location of the last block, matched at the start of a line (not
-    // Content-Location).
-    size_t block = 0;
-    for (size_t pos = 0; (pos = _rawHeaders.find("HTTP/", pos)) != std::string::npos; pos += 5)
-        if (pos == 0 || _rawHeaders[pos - 1] == '\n')
-            block = pos;
-    std::string location;
-    size_t line = block;
-    while (line < _rawHeaders.size())
-    {
-        size_t end = _rawHeaders.find('\n', line);
-        if (end == std::string::npos)
-            end = _rawHeaders.size();
-        if (end - line > 9 && strncasecmp(_rawHeaders.c_str() + line, "location:", 9) == 0)
-        {
-            location = _rawHeaders.substr(line + 9, end - line - 9);
-            while (!location.empty() && (location[0] == ' ' || location[0] == '\t'))
-                location.erase(0, 1);
-            while (!location.empty() && (location[location.size() - 1] == '\r' ||
-                                         location[location.size() - 1] == ' '))
-                location.erase(location.size() - 1);
-            break;
-        }
-        line = end + 1;
-    }
+    // The refused target is the last hop's Location (getResponseHeader()).
+    std::string location = getResponseHeader("Location");
     if (location.empty())
         return false;
     to = urlWithoutCredentials(location);
@@ -627,6 +604,9 @@ void Curl::resetToGet()
     _postData.clear();
     _bodyFromFile = false;
     curl_easy_setopt(_curl, CURLOPT_HTTPGET, 1L);
+    // No stale FILE* behind a body streamed earlier (setReadData()).
+    curl_easy_setopt(_curl, CURLOPT_READDATA, NULL);
+    curl_easy_setopt(_curl, CURLOPT_SEEKDATA, NULL);
 }
 
 int Curl::perform()
@@ -721,21 +701,34 @@ long Curl::getAuthOffered() const
 
 std::string Curl::getResponseHeader(const std::string &name) const
 {
-    // Build a lowercase copy for case-insensitive matching
-    std::string lowerHeaders = _rawHeaders;
-    std::string lowerName = name;
-    for (char &c : lowerHeaders) c = (char)tolower((unsigned char)c);
-    for (char &c : lowerName)    c = (char)tolower((unsigned char)c);
-    std::string search = lowerName + ":";
-    size_t pos = lowerHeaders.find(search);
-    if (pos == std::string::npos)
-        return "";
-    pos += search.size();
-    while (pos < _rawHeaders.size() && _rawHeaders[pos] == ' ') pos++;
-    size_t end = _rawHeaders.find("\r\n", pos);
-    if (end == std::string::npos) end = _rawHeaders.find('\n', pos);
-    if (end == std::string::npos) end = _rawHeaders.size();
-    return _rawHeaders.substr(pos, end - pos);
+    // _rawHeaders holds every hop's headers, redirects included: only the
+    // last block is the answer, and a header is a whole line's name, so
+    // neither a redirect's Location nor Content-Location, nor a value that
+    // happens to contain "location:", passes for it.
+    size_t block = 0;
+    for (size_t pos = 0; (pos = _rawHeaders.find("HTTP/", pos)) != std::string::npos; pos += 5)
+        if (pos == 0 || _rawHeaders[pos - 1] == '\n')
+            block = pos;
+    std::string prefix = name + ":";
+    for (size_t line = block; line < _rawHeaders.size();)
+    {
+        size_t end = _rawHeaders.find('\n', line);
+        if (end == std::string::npos)
+            end = _rawHeaders.size();
+        if (end - line >= prefix.size() &&
+            strncasecmp(_rawHeaders.c_str() + line, prefix.c_str(), prefix.size()) == 0)
+        {
+            std::string value = _rawHeaders.substr(line + prefix.size(), end - line - prefix.size());
+            while (!value.empty() && (value[0] == ' ' || value[0] == '\t'))
+                value.erase(0, 1);
+            while (!value.empty() && (value[value.size() - 1] == '\r' ||
+                                      value[value.size() - 1] == ' '))
+                value.erase(value.size() - 1);
+            return value;
+        }
+        line = end + 1;
+    }
+    return "";
 }
 
 void Curl::setDownloadFile(FILE *fp)
@@ -756,6 +749,21 @@ void Curl::rewindDownloadFile()
         ftruncate(fileno(_downloadFile), 0);
     }
     _downloaded = 0;
+}
+
+std::string Curl::downloadedBody(size_t max) const
+{
+    std::string body;
+    if (!_downloadFile)
+        return body;
+    fflush(_downloadFile);
+    long end = ftell(_downloadFile);
+    if (end <= 0 || fseek(_downloadFile, 0, SEEK_SET) != 0)
+        return body;
+    body.resize(std::min((size_t)end, max));
+    body.resize(fread(&body[0], 1, body.size(), _downloadFile));
+    fseek(_downloadFile, end, SEEK_SET);
+    return body;
 }
 
 void Curl::setPatch()
@@ -783,6 +791,13 @@ void Curl::setUserPassword(const std::string &user, const std::string &password,
     _userPassword = user + ":" + password;
     curl_easy_setopt(_curl, CURLOPT_USERPWD, _userPassword.c_str());
     curl_easy_setopt(_curl, CURLOPT_HTTPAUTH, methods);
+}
+
+void Curl::setBearerToken(const std::string &token)
+{
+    _bearer = token;
+    curl_easy_setopt(_curl, CURLOPT_XOAUTH2_BEARER, _bearer.empty() ? (const char *)NULL : _bearer.c_str());
+    curl_easy_setopt(_curl, CURLOPT_HTTPAUTH, _bearer.empty() ? CURLAUTH_NONE : CURLAUTH_BEARER);
 }
 
 void Curl::setCustomRequest(const char *method)
@@ -872,6 +887,8 @@ curl_off_t Curl::getContentLength() const
 size_t Curl::_read_callback(void *ptr, size_t size, size_t nmemb, void *userdata)
 {
     FILE *readhere = (FILE *)userdata;
+    if (readhere == NULL)
+        return CURL_READFUNC_ABORT; // resetToGet() let go of the file
     size_t read = fread(ptr, size, nmemb, readhere);
     // A short read is normal at the end of the file; an error is not, and
     // libcurl can only report it as a vague "read function failure".
@@ -883,9 +900,9 @@ size_t Curl::_read_callback(void *ptr, size_t size, size_t nmemb, void *userdata
 int Curl::_seek_callback(void *userdata, curl_off_t offset, int origin)
 {
     FILE *fp = (FILE *)userdata;
-    if (fseek(fp, (long)offset, origin) != 0)
+    if (fp == NULL || fseek(fp, (long)offset, origin) != 0)
     {
-        debugf("upload: cannot rewind the local file: %s\n", strerror(errno));
+        debugf("upload: cannot rewind the local file: %s\n", fp ? strerror(errno) : "none");
         return CURL_SEEKFUNC_CANTSEEK;
     }
     return CURL_SEEKFUNC_OK;

@@ -238,6 +238,11 @@ std::string debugRedact(const std::string &text)
     redactFormValue(out, "client_secret");
     redactFormValue(out, "code_verifier");
     redactFormValue(out, "password");
+    // A Drive resumable session's URL is its own authorisation: whoever has
+    // it can write into that file for a week.
+    redactFormValue(out, "upload_id");
+    redactFormValue(out, "session_crd");
+    redactHeaderValue(out, "x-guploader-uploadid"); // the same id, as a header
 
     // Request headers, which curl's trace prints verbatim.
     redactHeaderValue(out, "authorization");

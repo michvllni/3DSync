@@ -181,3 +181,18 @@ TEST(debug, hides_a_password_written_into_a_url)
     // A port is not a password.
     CHECK_STR_EQ(debugRedact("https://nas.local:5006/dav/"), "https://nas.local:5006/dav/");
 }
+
+TEST(debug, hides_a_drive_upload_session)
+{
+    std::string line = "> PUT /upload/drive/v3/files?uploadType=resumable&fields=id"
+                       "&upload_id=AEM5jn-x_y&session_crd=AHSoBR HTTP/1.1";
+    CHECK_STR_EQ(debugRedact(line),
+                 "> PUT /upload/drive/v3/files?uploadType=resumable&fields=id"
+                 "&upload_id=<redacted>&session_crd=<redacted> HTTP/1.1");
+}
+
+TEST(debug, hides_the_upload_id_header)
+{
+    CHECK_STR_EQ(debugRedact("< X-GUploader-UploadID: AEM5jn-x_y\r\n"),
+                 "< X-GUploader-UploadID: <redacted>\r\n");
+}

@@ -62,27 +62,44 @@ static bool readUnicodeEscape(const std::string &json, size_t &pos, unsigned int
 }
 
 // Position of a member's value, past the colon and any spacing, or npos.
-// One lookup per member rather than trying a list of literal separators: that
-// approach returned as soon as any of them matched, so "k": true was read as
-// the four characters after the colon and never as a value at all.
+// Only a string followed by a colon is a key: the scan steps over every
+// string whole, so a value that reads "cursor" (a file of that name) or
+// contains an escaped "\"rev\":" is never taken for the member, and the
+// first real "key": anywhere in the document is.  One lookup per member
+// rather than a list of literal separators: that read "k": true as the four
+// characters after the colon and never as a value at all.
 static size_t findValue(const std::string &json, const std::string &key)
 {
-    std::string search = "\"" + key + "\"";
-    size_t pos = json.find(search);
-    if (pos == std::string::npos)
-        return std::string::npos;
-    pos += search.size();
+    size_t i = 0;
+    while (i < json.size())
+    {
+        if (json[i] != '"')
+        {
+            i++;
+            continue;
+        }
+        size_t start = i + 1, end = start;
+        while (end < json.size() && json[end] != '"')
+            end += (json[end] == '\\') ? 2 : 1;
+        if (end >= json.size())
+            return std::string::npos;
 
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t'))
-        pos++;
-    if (pos >= json.size() || json[pos] != ':')
-        return std::string::npos;
-    pos++;
-
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                                 json[pos] == '\r' || json[pos] == '\n'))
-        pos++;
-    return pos < json.size() ? pos : std::string::npos;
+        size_t pos = end + 1;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                     json[pos] == '\r' || json[pos] == '\n'))
+            pos++;
+        if (pos < json.size() && json[pos] == ':' &&
+            json.compare(start, end - start, key) == 0)
+        {
+            pos++;
+            while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                         json[pos] == '\r' || json[pos] == '\n'))
+                pos++;
+            return pos < json.size() ? pos : std::string::npos;
+        }
+        i = end + 1;
+    }
+    return std::string::npos;
 }
 
 std::string jsonString(const std::string &json, const std::string &key)
@@ -152,11 +169,8 @@ bool jsonInt(const std::string &json, const std::string &key, long long &out)
 void jsonSplitArray(const std::string &json, const std::string &key,
                     std::vector<std::string> &out)
 {
-    size_t arrayStart = json.find("\"" + key + "\"");
-    if (arrayStart == std::string::npos)
-        return;
-    arrayStart = json.find('[', arrayStart);
-    if (arrayStart == std::string::npos)
+    size_t arrayStart = findValue(json, key);
+    if (arrayStart == std::string::npos || json[arrayStart] != '[')
         return;
 
     int depth = 0;

@@ -300,4 +300,26 @@ const char *const SHARED_GOOGLE_TOKEN_URL = "https://3dsync.vllni.dev/api/google
 std::string driveRefreshRequest(const std::string &clientId, const std::string &clientSecret,
                                 const std::string &refreshToken, std::string &url);
 
+// What Drive's _performWithRetry() does with an HTTP error.  reason is the
+// first errors[].reason of the body ("" when there is none).
+enum DriveErrorAction
+{
+    DRIVE_RETRY_RATE,   // 429, or a 403 rate-limit reason: wait 10 s, try again
+    DRIVE_RETRY_SERVER, // 5xx: wait, try again
+    DRIVE_REFRESH,      // 401 with a refresh token not yet used for this request
+    DRIVE_FATAL_AUTH,   // 401 that a refresh did not cure, or cannot
+    DRIVE_FATAL_ACCESS, // 403 for the whole account: API off, no permission
+    DRIVE_THIS_FILE     // anything else, a 403 about this one file included
+};
+DriveErrorAction driveErrorAction(long status, const std::string &reason,
+                                  bool attemptsLeft, bool canRefresh);
+
+// A Drive item that has no bytes to sync: a Google Doc, Sheet, Slides,
+// Form, shortcut… (application/vnd.google-apps.*, folders aside).  It has no
+// md5Checksum and its download answers 403 fileNotDownloadable.
+bool driveIsGoogleNative(const std::string &mimeType);
+
+// The first errors[].reason in a Google API error body, or "".
+std::string driveErrorReason(const std::string &body);
+
 #endif
