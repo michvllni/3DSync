@@ -65,20 +65,28 @@ jobs:
             sh -lc 'git config --global --add safe.directory /workspace && git config --global --add safe.directory /workspace/buildtools && make'
           sudo chown -R "$USER" output/
 
-      - name: Rename release assets
+      # The zip unpacks straight onto the SD card root: 3ds/3DSync/ holds the
+      # .3dsx with the licences, the .cia sits at the root for FBI. The 16 MB
+      # .elf (debug symbols) stays out; SHA256SUMS covers every asset.
+      - name: Package release assets
         run: |
-          cp output/3DSync.zip output/3DSync-${{ github.ref_name }}.zip
-          cp output/3ds-arm/3ds/3DSync/3DSync.3dsx output/3ds-arm/3ds/3DSync/3DSync-${{ github.ref_name }}.3dsx
-          cp output/3ds-arm/3DSync.3ds output/3ds-arm/3DSync-${{ github.ref_name }}.3ds
-          cp output/3ds-arm/3DSync.cia output/3ds-arm/3DSync-${{ github.ref_name }}.cia
+          T="${{ github.ref_name }}"
+          mkdir -p dist zip/3ds/3DSync
+          cp output/3ds-arm/3ds/3DSync/3DSync.3dsx zip/3ds/3DSync/3DSync.3dsx
+          cp LICENSE zip/3ds/3DSync/LICENSE.txt
+          cp THIRD_PARTY_NOTICES.txt zip/3ds/3DSync/THIRD_PARTY_NOTICES.txt
+          cp output/3ds-arm/3DSync.cia zip/3DSync.cia
+          cp output/3ds-arm/3DSync.3ds zip/3DSync.3ds
+          (cd zip && zip -qr -X "../dist/3DSync-$T.zip" .)
+          cp output/3ds-arm/3ds/3DSync/3DSync.3dsx "dist/3DSync-$T.3dsx"
+          cp output/3ds-arm/3DSync.3ds "dist/3DSync-$T.3ds"
+          cp output/3ds-arm/3DSync.cia "dist/3DSync-$T.cia"
+          cp THIRD_PARTY_NOTICES.txt dist/THIRD_PARTY_NOTICES.txt
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          unzip -l "dist/3DSync-$T.zip"
 
       - name: Upload release assets
-        run: |
-          gh release upload "${{ github.ref_name }}" --clobber \
-            output/3DSync-${{ github.ref_name }}.zip \
-            output/3ds-arm/3ds/3DSync/3DSync-${{ github.ref_name }}.3dsx \
-            output/3ds-arm/3DSync-${{ github.ref_name }}.3ds \
-            output/3ds-arm/3DSync-${{ github.ref_name }}.cia
+        run: gh release upload "${{ github.ref_name }}" --clobber dist/*
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

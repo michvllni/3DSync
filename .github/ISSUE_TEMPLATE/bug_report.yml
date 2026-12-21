@@ -1,0 +1,59 @@
+name: Bug report
+description: Something on the 3DS or in the configurator does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **do not paste your 3DSync.ini** — it holds passwords and tokens.
+        Security problems go to the Security tab instead (see the link on the previous page).
+  - type: input
+    id: version
+    attributes:
+      label: 3DSync version
+      description: Shown on the lower screen next to the name, e.g. v0.9.3.
+      placeholder: v0.9.3
+    validations:
+      required: true
+  - type: dropdown
+    id: console
+    attributes:
+      label: Console
+      options:
+        - Old 3DS / 3DS XL / 2DS
+        - New 3DS / New 3DS XL / New 2DS XL
+        - Emulator (Azahar or other)
+        - Not about the console (configurator only)
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: System version and custom firmware
+      description: System Settings shows the system version; Luma3DS shows its own on boot with SELECT held.
+      placeholder: 11.17.0-50E, Luma3DS v13.3
+  - type: checkboxes
+    id: remotes
+    attributes:
+      label: Remotes involved
+      options:
+        - label: Google Drive
+        - label: Dropbox
+        - label: SMB
+        - label: FTP / FTPS
+        - label: WebDAV
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Steps to reproduce help most. Include messages from the screen word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Debug log
+      description: |
+        Sync with **Y** (debug sync), save the log when asked, and attach the file from `/3ds/3DSync/logs/`
+        (drag it here). Passwords and tokens are removed from it; check it for anything else you would rather
+        not share, such as server or file names.
