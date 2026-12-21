@@ -146,14 +146,14 @@
         The downloaded <code>3DSync.ini</code> config file contains your OAuth refresh tokens, the user names
         and passwords of any SMB, FTP or WebDAV servers you added, and the folders to sync. This file is stored
         on your personal SD card and is your responsibility to protect. You should not share this file
-        publicly. The first time 3DSync starts with it, it encrypts ("seals") these credentials in the file
-        with a key unique to that console; until then they are readable by anyone who has the file.
+        publicly. Unless you turn it off (<code>SealCredentials=false</code>), the first time 3DSync starts with it, it encrypts ("seals") these credentials in the file
+        with a key unique to that console, so they can only be opened on it; until then they are readable by anyone who has the file.
       </p>
       <p>
         On the console, 3DSync keeps a sync record (<code>manifest.json</code>: file names, sizes, dates and
         checksums) and, if you choose to save them, debug logs, both in <code>/3ds/3DSync/</code> on the SD card.
-        Passwords and tokens are left out of the logs; file names, folder names and server addresses are in
-        them. They leave the console only if you share them, for example by attaching a log to a bug report.
+        Passwords and tokens are left out of the logs; user names, server addresses, Drive folder IDs and
+        file and folder names are in them. They leave the console only if you share them, for example by attaching a log to a bug report.
         The 3DS application connects only to the servers you configured and, with 3DSync's own Google sign-in,
         to <code>https://3dsync.vllni.dev/api/google/token</code> to refresh its access.
       </p>

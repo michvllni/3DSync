@@ -17,8 +17,8 @@ Useful to include:
 - what an attacker needs (for example: on the same Wi-Fi, a crafted
   `3DSync.ini`, a malicious server) and what they gain,
 - steps to reproduce; a [debug log](README.md#debug-mode) if it helps —
-  passwords and tokens are already removed from it, but check it for
-  server names you would rather not share.
+  passwords and tokens are already removed from it, but user names,
+  server addresses, Drive folder IDs and file names are in it.
 
 The maintainer aims to answer within a week. Fixes are released as soon as they
 are ready, and the advisory is published with the release that fixes it,

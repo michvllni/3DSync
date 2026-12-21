@@ -49,9 +49,11 @@ libsmb2  https://github.com/sahlberg/libsmb2
 Copyright (C) Ronnie Sahlberg and the libsmb2 contributors.
 
 libsmb2 is statically linked into 3DSync. As the LGPL requires, you may
-replace it: the complete source of 3DSync, the libsmb2 commit it is built
-with and the build scripts are public at https://github.com/michvllni/3DSync,
-and `make` there relinks 3DSync against a libsmb2 of your choosing.
+replace it: the complete source of 3DSync (each release is its git tag), the
+libsmb2 commit it is built with and the build scripts are public at
+https://github.com/michvllni/3DSync. Build the libsmb2 you want into
+$DEVKITPRO/portlibs/3ds (the Dockerfile's LIBSMB2_REF stage shows how), then
+run `make`. The LGPL 2.1 text the notice below refers to is reproduced after it.
 
 Libsmb2 components fall under separate licences
 
@@ -630,7 +632,7 @@ OR [GPL-2.0-or-later](https://spdx.org/licenses/GPL-2.0-or-later.html) license.
 This means that users may choose which of these licenses they take the code
 under.
 
-The full text of each of these licenses is given below.
+Only the Apache-2.0 text, under which 3DSync uses it, is given below.
 
 
                                  Apache License
@@ -836,7 +838,6 @@ The full text of each of these licenses is given below.
    limitations under the License.
 
 
-===============================================================================
 
 ==============================================================================
 zlib  https://zlib.net/

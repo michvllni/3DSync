@@ -108,12 +108,11 @@ Download from the [latest release](https://github.com/michvllni/3DSync/releases/
 - `3DSync-<version>.cia` — copy it to the SD card and install it with FBI.
 - `3DSync-<version>.3dsx` — copy it to `/3ds/3DSync/3DSync.3dsx` and launch it
   from the Homebrew Launcher.
-
 - `3DSync-<version>.zip` — unzip it onto the root of the SD card: it puts the
   `.3dsx` in `/3ds/3DSync/` with the licences, and the `.cia` (plus a `.3ds` for
   flashcarts) at the root.
 
-`SHA256SUMS` lists the checksum of every download.
+`SHA256SUMS` lists the checksum of each of these files.
 
 Updating or reinstalling keeps your settings: `3DSync.ini`, the sync manifest
 and the debug logs live in `/3ds/3DSync/` on the SD card, not inside the app.
@@ -506,14 +505,16 @@ If more than one side changed the file, one prompt lists them all.
 
 "Changed" means the local mtime/size, or the remote tag, differs from the last manifest entry.  
 On the first sync of a file (no manifest entry yet), a file on one side only is copied to the
-others.
+others. A file already on both is a conflict, unless the remote holds the same bytes as the 3DS
+(see [Conflicts that are the same file](#conflicts-that-are-the-same-file)).
 
 **3DSync never deletes.** A save you delete on the 3DS is downloaded again from the remotes on the
 next sync, and one you delete on a remote is uploaded again from the 3DS (or from another remote).
-To get rid of a file for good, delete it on the 3DS *and* on every remote before the next sync —
-a remote that is unreachable at the time brings it back later. To stop syncing a folder instead,
-remove its line from the path sections; nothing already copied is deleted. A file already on both is a conflict, unless the remote holds the same bytes as the 3DS
-(see [Conflicts that are the same file](#conflicts-that-are-the-same-file)).
+Two exceptions: a `Role=backup` remote keeps its copy but never brings a file back, and a
+`Role=source` remote is never written to, so a file deleted there stays deleted there. To get rid
+of a file for good, delete it on the 3DS *and* on every remote before the next sync — a remote that
+is unreachable at the time brings it back later. To stop syncing a folder instead, remove its line
+from the path sections; nothing already copied is deleted.
 
 A remote file whose name could reach outside the synced folder (one with a `..`
 segment, an empty segment or a backslash) is never downloaded or compared. The
@@ -681,9 +682,10 @@ is licensed under the **LGPL-2.1**. It is statically linked into the released
 requirement is met by this repository — the full source is public, and you can
 rebuild 3DSync against any libsmb2 with `make`. The toolchain image, libsmb2,
 libcurl, Mbed TLS and the build tools are pinned by digest, version and commit in
-`docker/3dsync-devcontainer.Dockerfile`, so the same source builds with the same
-components; the build is not bit-for-bit reproducible (the CIA and 3DSX carry
-build timestamps). 3DSync's own code remains MIT.
+`docker/3dsync-devcontainer.Dockerfile`, so an image built from it holds the same
+components. Releases are built with the image last published from `main` (the
+release log names it), and the build is not bit-for-bit reproducible (the CIA
+and 3DSX carry build timestamps). 3DSync's own code remains MIT.
 
 The trusted certificate roots in `romfs/cacert.pem` are curl's extract of
 Mozilla's CA list (https://curl.se/docs/caextract.html), under the **MPL-2.0**;

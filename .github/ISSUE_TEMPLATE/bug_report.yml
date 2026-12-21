@@ -55,5 +55,6 @@ body:
       label: Debug log
       description: |
         Sync with **Y** (debug sync), save the log when asked, and attach the file from `/3ds/3DSync/logs/`
-        (drag it here). Passwords and tokens are removed from it; check it for anything else you would rather
-        not share, such as server or file names.
+        (drag it here) — the log, never 3DSync.ini. Passwords and tokens are removed from the log, but user
+        names, server addresses, Drive folder IDs and file names are in it: edit out what you would rather not
+        share.
