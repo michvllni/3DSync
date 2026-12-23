@@ -398,7 +398,7 @@ bool SmbRemote::_upload(const std::string &root, const std::string &relPath,
     if (slash != std::string::npos && !_mkdirs(remotePath.substr(0, slash)))
         return false;
 
-    FILE *fp = fopen(localPath.c_str(), "rb");
+    FILE *fp = openForReading(localPath);
     if (!fp)
     {
         printf("SMB: cannot read %s\n", localPath.c_str());

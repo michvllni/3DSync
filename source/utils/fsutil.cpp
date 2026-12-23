@@ -10,7 +10,22 @@
 #include <sys/stat.h>
 #include <vector>
 
+// Before any I/O on fp.  A NULL buffer lets the C library allocate it and
+// free it on fclose(); without the memory it keeps its own small one.
+static void useTransferBuffer(FILE *fp)
+{
+    if (setvbuf(fp, NULL, _IOFBF, TRANSFER_BUFFER) != 0)
+        debugf("no %u KiB file buffer, using the default\n",
+               (unsigned)(TRANSFER_BUFFER / 1024));
+}
 
+FILE *openForReading(const std::string &path)
+{
+    FILE *fp = fopen(path.c_str(), "rb");
+    if (fp)
+        useTransferBuffer(fp);
+    return fp;
+}
 
 // EEXIST is the normal outcome for every component but the last, so only other
 // errors are worth a word.  They are worth one: a write-protected or full SD
@@ -63,6 +78,8 @@ FILE *openTempFor(const std::string &localPath, std::string &tmpPathOut)
     FILE *fp = fopen(tmpPathOut.c_str(), "w+b");
     if (!fp)
         printf("Cannot create temp file %s: %s\n", tmpPathOut.c_str(), strerror(errno));
+    else
+        useTransferBuffer(fp);
     return fp;
 }
 

@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "debug.h"
+#include "fsutil.h"
 
 #include <mbedtls/md5.h>
 #include <mbedtls/sha256.h>
@@ -19,7 +20,7 @@
 
 std::string computeMd5Hex(const std::string &path)
 {
-    FILE *fp = fopen(path.c_str(), "rb");
+    FILE *fp = openForReading(path);
     if (!fp)
     {
         // An empty tag reads as "this provider cannot hash locally", so the
@@ -54,7 +55,7 @@ std::string computeMd5Hex(const std::string &path)
 
 std::string computeDropboxHash(const std::string &path)
 {
-    FILE *fp = fopen(path.c_str(), "rb");
+    FILE *fp = openForReading(path);
     if (!fp)
     {
         debugErrno("hashing", path);

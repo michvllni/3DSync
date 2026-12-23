@@ -455,6 +455,14 @@ void Curl::_applyDefaults()
     // which every provider retries on a fresh connection.
     curl_easy_setopt(_curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(_curl, CURLOPT_LOW_SPEED_TIME, STALL_SECONDS);
+    // Bigger pieces through the write and read callbacks, so a file meets
+    // the SD card (and its TRANSFER_BUFFER, see fsutil.h) in fewer, larger
+    // writes; libcurl's default is 16 KiB each way.  The socket buffers are
+    // left alone on purpose: measured on hardware (SpeedyFTP, a 3DS FTP
+    // server), SO_RCVBUF/SO_SNDBUF of 64 KiB or more drop uploads from about
+    // 2.5 MB/s to under 100 KiB/s.
+    curl_easy_setopt(_curl, CURLOPT_BUFFERSIZE, 64L * 1024);
+    curl_easy_setopt(_curl, CURLOPT_UPLOAD_BUFFERSIZE, 64L * 1024);
     curl_easy_setopt(_curl, CURLOPT_FOLLOWLOCATION, 1L);
     // Which protocols a redirect may go to: see setURL().  A handful of hops
     // at most; no server 3DSync talks to needs more.
@@ -649,6 +657,16 @@ int Curl::perform()
         debugf("status %ld, %d bytes, %d ms  <-  %s\n", status,
                (int)_responseData.size(), (int)(seconds * 1000),
                _lastUrl.c_str());
+
+        // A file's throughput, to compare SD card and Wi-Fi speed on hardware:
+        // the line above counts only what was kept in memory.
+        curl_off_t down = 0, up = 0;
+        curl_easy_getinfo(_curl, CURLINFO_SIZE_DOWNLOAD_T, &down);
+        curl_easy_getinfo(_curl, CURLINFO_SIZE_UPLOAD_T, &up);
+        if (down + up >= 256 * 1024 && seconds > 0)
+            debugf("  %lld KiB down, %lld KiB up, %d KiB/s\n",
+                   (long long)(down / 1024), (long long)(up / 1024),
+                   (int)((down + up) / 1024 / seconds));
 
         if (rescode != CURLE_OK)
         {

@@ -11,8 +11,17 @@ void mkdirs(const std::string &path);
 // Create the parent directories of a file path.
 void mkparents(const std::string &filePath);
 
+// The stdio buffer a file streamed to or from the network gets: one SD card
+// write or read per 128 KiB rather than one per network chunk (16 KiB from
+// libcurl).  A slow card write is time nobody reads the socket.
+const size_t TRANSFER_BUFFER = 128 * 1024;
+
+// Open a local file to upload or hash, read in TRANSFER_BUFFER pieces.
+// Returns NULL with errno set, as fopen() does.
+FILE *openForReading(const std::string &path);
+
 // Open "<localPath>.3dstmp" for writing and reading back, creating parent
-// directories.
+// directories.  Written in TRANSFER_BUFFER pieces.
 // Returns NULL on failure; tmpPathOut receives the temp path.
 FILE *openTempFor(const std::string &localPath, std::string &tmpPathOut);
 
