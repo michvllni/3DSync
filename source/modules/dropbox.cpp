@@ -529,7 +529,7 @@ bool Dropbox::upload(const std::string &root, const std::string &relPath,
 
     std::string remotePath = root + relPath;
 
-    FILE *fp = fopen(localPath.c_str(), "rb");
+    FILE *fp = openForReading(localPath);
     if (!fp)
     {
         printf("Dropbox: cannot read %s\n", localPath.c_str());

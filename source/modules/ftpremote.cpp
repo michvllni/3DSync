@@ -554,7 +554,7 @@ bool FtpRemote::upload(const std::string &root, const std::string &relPath,
     std::string remotePath = root + relPath;
     std::string tmpRemote = remotePath + TEMP_SUFFIX;
 
-    FILE *fp = fopen(localPath.c_str(), "rb");
+    FILE *fp = openForReading(localPath);
     if (!fp)
     {
         printf("FTP: cannot read %s\n", localPath.c_str());

@@ -2,8 +2,10 @@
 // it is on the card, a swap that fails must give the old copy back, and what
 // an interrupted transfer leaves behind must never be synced as a save.
 
+#include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 
@@ -336,4 +338,58 @@ TEST(fsutil, a_download_shorter_than_listed_keeps_the_old_file)
     CHECK(!finishDownload(fp, tmp, dir.path() + "/a.sav", check));
     CHECK_STR_EQ(dir.read("/a.sav"), "old");
     CHECK(!dir.exists("/a.sav.3dstmp"));
+}
+
+TEST(fsutil, a_download_larger_than_the_buffer_reaches_the_card_whole)
+{
+    // Written in libcurl's pieces past TRANSFER_BUFFER, then started over as
+    // a retry does (Curl::rewindDownloadFile()): what sat in the buffer must
+    // neither be lost nor land after the truncation.
+    TempDir dir;
+    std::string tmp;
+    FILE *fp = openTempFor(dir.path() + "/big.sav", tmp);
+    CHECK(fp != NULL);
+    std::string piece(16 * 1024, 'x');
+    for (int i = 0; i < 13; i++)
+        CHECK_EQ(fwrite(piece.data(), 1, piece.size(), fp), piece.size());
+    rewind(fp);
+    CHECK_EQ(ftruncate(fileno(fp), 0), 0);
+
+    std::string contents;
+    for (int i = 0; i < 20; i++)
+        contents += std::string(16 * 1024, (char)('a' + i));
+    for (int i = 0; i < 20; i++)
+        CHECK_EQ(fwrite(contents.data() + i * 16 * 1024, 1, 16 * 1024, fp), (size_t)(16 * 1024));
+
+    DownloadCheck check;
+    check.received = (long long)contents.size();
+    CHECK(finishDownload(fp, tmp, dir.path() + "/big.sav", check));
+    CHECK(dir.read("/big.sav") == contents);
+}
+
+TEST(fsutil, a_file_larger_than_the_buffer_reads_back_whole)
+{
+    TempDir dir;
+    std::string contents;
+    for (int i = 0; i < 300 * 1024; i++)
+        contents += (char)(i * 7);
+    dir.write("/up.sav", contents);
+    FILE *fp = openForReading(dir.path() + "/up.sav");
+    CHECK(fp != NULL);
+    std::string out;
+    char buf[16 * 1024];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0)
+        out.append(buf, n);
+    CHECK(ferror(fp) == 0);
+    fclose(fp);
+    CHECK(out == contents);
+}
+
+TEST(fsutil, a_missing_file_cannot_be_opened_for_reading)
+{
+    TempDir dir;
+    errno = 0;
+    CHECK(openForReading(dir.path() + "/none.sav") == NULL);
+    CHECK_EQ(errno, ENOENT);
 }

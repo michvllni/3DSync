@@ -682,7 +682,7 @@ std::string GoogleDrive::syncUpload(const std::string &rootFolderId,
 int GoogleDrive::_multipartUpdate(const std::string &existingId, const std::string &fileName,
                                   const std::string &localPath, std::string &response)
 {
-    FILE *file = fopen(localPath.c_str(), "rb");
+    FILE *file = openForReading(localPath);
     if (!file)
     {
         printf("syncUpload: cannot open %s: %s\n", localPath.c_str(), strerror(errno));
@@ -778,7 +778,7 @@ int GoogleDrive::_resumableUpload(const std::string &existingId, const std::stri
             return -1;
         }
 
-        FILE *fp = fopen(localPath.c_str(), "rb");
+        FILE *fp = openForReading(localPath);
         if (!fp)
         {
             printf("syncUpload: cannot open %s: %s\n", localPath.c_str(), strerror(errno));
