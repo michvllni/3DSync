@@ -11,11 +11,12 @@
 #include <vector>
 
 // Before any I/O on fp.  A NULL buffer lets the C library allocate it and
-// free it on fclose(); without the memory it keeps its own small one.
+// free it on fclose(); without the memory it falls back to a 1 KiB buffer or
+// none, which is slower but still correct.
 static void useTransferBuffer(FILE *fp)
 {
     if (setvbuf(fp, NULL, _IOFBF, TRANSFER_BUFFER) != 0)
-        debugf("no %u KiB file buffer, using the default\n",
+        debugf("no memory for a %u KiB file buffer, writing in small pieces\n",
                (unsigned)(TRANSFER_BUFFER / 1024));
 }
 
